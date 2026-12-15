@@ -345,7 +345,10 @@ function btcWorld(net) {
 const W = { sol: { test: solWorld('test'), main: solWorld('main') }, eth: { test: ethWorld('test'), main: ethWorld('main') }, btc: { test: btcWorld('test'), main: btcWorld('main') },
   base: { test: ethWorld('test', 84532n, 50_000_000_000_000_000n), main: ethWorld('main', 8453n, 0n) },
   bnb: { test: ethWorld('test', 97n, 500_000_000_000_000_000n), main: ethWorld('main', 56n, 0n) },
-  hype: { test: ethWorld('test', 998n, 2_000_000_000_000_000_000n), main: ethWorld('main', 999n, 0n) } };
+  hype: { test: ethWorld('test', 998n, 2_000_000_000_000_000_000n), main: ethWorld('main', 999n, 0n) },
+  hood: { test: ethWorld('test', 46630n, 30_000_000_000_000_000n), main: ethWorld('main', 4663n, 0n) },
+  arc: { test: ethWorld('test', 5042002n, 40_000_000_000_000_000_000n), main: ethWorld('main', 5042n, 0n) }, // 40 USDC: Arc's own coin
+  ink: { test: ethWorld('test', 763373n, 20_000_000_000_000_000n), main: ethWorld('main', 57073n, 0n) } };
 const ROUTES = [
   ['https://api.devnet.solana.com', 'rpc', W.sol.test], ['https://api.mainnet-beta.solana.com', 'rpc', W.sol.main],
   ['https://solana-rpc.publicnode.com', 'rpc', W.sol.main],
@@ -353,6 +356,9 @@ const ROUTES = [
   ['https://base-sepolia-rpc.publicnode.com', 'rpc', W.base.test], ['https://base-rpc.publicnode.com', 'rpc', W.base.main],
   ['https://bsc-testnet-rpc.publicnode.com', 'rpc', W.bnb.test], ['https://bsc-rpc.publicnode.com', 'rpc', W.bnb.main],
   ['https://rpc.hyperliquid-testnet.xyz', 'rpc', W.hype.test], ['https://rpc.hyperliquid.xyz', 'rpc', W.hype.main],
+  ['https://rpc.testnet.chain.robinhood.com', 'rpc', W.hood.test], ['https://rpc.mainnet.chain.robinhood.com', 'rpc', W.hood.main],
+  ['https://rpc.testnet.arc.io', 'rpc', W.arc.test], ['https://rpc.mainnet.arc.io', 'rpc', W.arc.main],
+  ['https://rpc-gel-sepolia.inkonchain.com', 'rpc', W.ink.test], ['https://rpc-gel.inkonchain.com', 'rpc', W.ink.main],
   ['https://mempool.space/signet/api', 'esplora', W.btc.test], ['https://mempool.space/api', 'esplora', W.btc.main],
 ];
 const reply = (body, status = 200, type = 'application/json') => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': type } });

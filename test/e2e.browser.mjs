@@ -109,7 +109,8 @@ function solHandler(net) {
 
 // ---------------- Ethereum: stateful node ----------------
 // one mock node per EVM chain; each checks the chain id signed into every transaction
-const EVMC = { eth: { test: 11155111n, main: 1n }, base: { test: 84532n, main: 8453n }, bnb: { test: 97n, main: 56n }, hype: { test: 998n, main: 999n } };
+const EVMC = { eth: { test: 11155111n, main: 1n }, base: { test: 84532n, main: 8453n }, bnb: { test: 97n, main: 56n }, hype: { test: 998n, main: 999n },
+  hood: { test: 46630n, main: 4663n }, arc: { test: 5042002n, main: 5042n }, ink: { test: 763373n, main: 57073n } };
 const ERC_USDC = { test: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', main: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' };
 const BASE_USDC = { test: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', main: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' };
 const evm = Object.fromEntries(Object.keys(EVMC).map((c) => [c, { test: { bal: {}, nonce: {}, tok: {}, allow: {} }, main: { bal: {}, nonce: {}, tok: {}, allow: {} } }]));
@@ -134,7 +135,7 @@ function ethHandler(net, c = 'eth') {
           const now = BigInt(Math.floor(Date.now() / 1000));
           return '0x' + [7n, 99_940_000n, now - 60n, now - 60n, 7n].map((w) => w.toString(16).padStart(64, '0')).join('');
         }
-        if (lc(to) === '0x420000000000000000000000000000000000000f') { if (c !== 'base') fail('l1 fee oracle asked on ' + c); return '0x' + (1000n).toString(16).padStart(64, '0'); }
+        if (lc(to) === '0x420000000000000000000000000000000000000f') { if (c !== 'base' && c !== 'ink') fail('l1 fee oracle asked on ' + c); return '0x' + (1000n).toString(16).padStart(64, '0'); }
         if (data.startsWith('0x70a08231')) return '0x' + tokBal(to, '0x' + data.slice(34)).toString(16).padStart(64, '0');
         if (data === E.erc20.decimals) return '0x' + '6'.padStart(64, '0');
         if (data === E.erc20.symbol) return '0x' + Buffer.from('MOCK'.padEnd(32, '\0')).toString('hex');
@@ -254,8 +255,8 @@ await ctx.route('https://api.devnet.solana.com/**', rpcRoute(solHandler('test'))
 await ctx.route('https://api.mainnet-beta.solana.com/**', rpcRoute(solHandler('main')));
 await ctx.route('https://ethereum-sepolia-rpc.publicnode.com/**', rpcRoute(ethHandler('test')));
 await ctx.route('https://ethereum-rpc.publicnode.com/**', rpcRoute(ethHandler('main')));
-for (const [c, u] of [['base', 'base-sepolia-rpc.publicnode.com'], ['bnb', 'bsc-testnet-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid-testnet.xyz']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('test', c)));
-for (const [c, u] of [['base', 'base-rpc.publicnode.com'], ['bnb', 'bsc-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid.xyz']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('main', c)));
+for (const [c, u] of [['base', 'base-sepolia-rpc.publicnode.com'], ['bnb', 'bsc-testnet-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid-testnet.xyz'], ['hood', 'rpc.testnet.chain.robinhood.com'], ['arc', 'rpc.testnet.arc.io'], ['ink', 'rpc-gel-sepolia.inkonchain.com']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('test', c)));
+for (const [c, u] of [['base', 'base-rpc.publicnode.com'], ['bnb', 'bsc-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid.xyz'], ['hood', 'rpc.mainnet.chain.robinhood.com'], ['arc', 'rpc.mainnet.arc.io'], ['ink', 'rpc-gel.inkonchain.com']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('main', c)));
 await ctx.route('https://mempool.space/signet/api/**', (r) => btcRoute('test', r));
 await ctx.route(/^https:\/\/mempool\.space\/api\//, (r) => btcRoute('main', r));
 // prices: Pyth feed accounts on the mainnet LiteSVM (written fresh on every read), Jupiter for the rest
@@ -287,7 +288,7 @@ await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
   route.fulfill({ json: { swapTransaction: base64.encode(tx), lastValidBlockHeight: 1000 } });
 });
 // KyberSwap (mainnet): ETH <-> USDC at $3000
-await ctx.route(/^https:\/\/aggregator-api\.kyberswap\.com\/(ethereum|base|bsc|hyperevm)\/api\/v1\//, async (route) => {
+await ctx.route(/^https:\/\/aggregator-api\.kyberswap\.com\/(ethereum|base|bsc|hyperevm|robinhood|arc)\/api\/v1\//, async (route) => {
   const u = new URL(route.request().url());
   if (route.request().headers()['x-client-id'] !== 'void-wallet') errors.push('kyber: no client id');
   if (u.pathname.endsWith('/routes')) {
@@ -414,6 +415,15 @@ await hold('[data-hold="sign"]'); await page.waitForSelector('text=SENT', { time
 if (evm.base.test.bal['0x' + 'cd'.repeat(20)] !== 10n ** 15n || seen.eth.at(-1).chain !== 'base') fail('base send wrong');
 if (eth.test.bal['0x' + 'cd'.repeat(20)]) fail('base send leaked to ethereum');
 step('ETH on Base sent: chain id 84532, L1 data fee included, nothing touched on Ethereum');
+// Arc: its own coin is USDC with 18 decimals, and gas is paid in it
+evm.arc.test.bal[me.eth1] = 12n * 10n ** 18n; // 12 USDC
+await click('text=[ HOME ]'); await page.waitForTimeout(2000);
+{ const r = await page.locator('.list .li').allTextContents(); if (!r.some((x) => x.includes('USDC') && x.includes('arc testnet') && x.includes('12'))) fail('no Arc USDC row: ' + r.join(' / ')); }
+await review('arc', '0x' + 'ef'.repeat(20), '2.5'); await page.waitForTimeout(300); await shot('review-arc');
+if (!(await page.locator('text=arc testnet · chain id 5042002').count()) || !(await page.locator('text=USDC').count())) fail('arc review wrong');
+await hold('[data-hold="sign"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (evm.arc.test.bal['0x' + 'ef'.repeat(20)] !== 25n * 10n ** 17n || seen.eth.at(-1).chain !== 'arc') fail('arc send wrong');
+step('USDC on Arc sent as the chain\'s own coin (18 decimals, gas paid in USDC, chain id 5042002)');
 await click('text=[ HOME ]');
 
 // ---------------- burn ----------------
@@ -579,14 +589,14 @@ await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { time
 if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 10_000_000n) fail('jupiter swap: USDC not received');
 step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arrived)');
 await toHome();
-await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.selectOption('#sc', 'eth'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await shot('swap-review-eth');
 if (!(await page.locator('text=kyberswap router').count())) fail('router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
 if (eth.main.tok[ERC_USDC.main]?.[me.eth0] !== 30_000_000n) fail('kyber swap: USDC not received');
 step('swap ETH → USDC via kyberswap (30 USDC arrived)');
 await toHome();
-await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.selectOption('#sc', 'eth'); await page.waitForSelector('text=kyberswap');
 await page.selectOption('#sf', 'erc20:' + ERC_USDC.main); await page.waitForTimeout(200);
 await page.fill('#amt', '5'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW');
 if (!(await page.locator('text=approves exactly 5 USDC, not unlimited').count())) fail('no exact approval');
@@ -594,7 +604,7 @@ await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { time
 if (eth.main.tok[ERC_USDC.main][me.eth0] !== 25_000_000n || eth.main.allow[ERC_USDC.main][me.eth0][ROUTER] !== 0n) fail('usdc → eth swap wrong');
 step('swap USDC → ETH: exact approval, then swap (allowance back to 0)');
 await toHome();
-await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-act="chain"][data-c="base"]'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.selectOption('#sc', 'base'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await page.waitForTimeout(300); await shot('swap-review-base');
 if (!(await page.locator('text=kyberswap router').count())) fail('base router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });

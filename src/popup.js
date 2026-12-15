@@ -3,7 +3,7 @@ import * as C from './core.js';
 import * as S from './sol.js';
 import * as E from './eth.js';
 import * as Bt from './btc.js';
-import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, LIMITS, EVM } from './net.js';
+import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, LIMITS, EVM, ARC_USDC_ERC20 } from './net.js';
 import * as PY from './pyth.js';
 import * as CL from './chainlink.js';
 import * as NFT from './nft.js';
@@ -15,7 +15,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -59,7 +59,7 @@ const addrOf = (c) => (c === 'btc' ? btcReceive() : isEvm(c) ? W.eth : W[c]);
 const tokId = (t) => ((t.chain || 'eth') === 'eth' ? 'erc20:' + t.addr : `erc20:${t.chain}:${t.addr}`);
 const ercOf = (n, c) => [...KNOWN_ERC20[n], ...(settings.tokens[n] || [])].filter((t) => (t.chain || 'eth') === c);
 // a little gas money a "max" swap leaves behind
-const GAS_KEEP = { sol: 10_000_000n, eth: 3_000_000_000_000_000n, base: 200_000_000_000_000n, bnb: 2_000_000_000_000_000n, hype: 10_000_000_000_000_000n };
+const GAS_KEEP = { sol: 10_000_000n, eth: 3_000_000_000_000_000n, base: 200_000_000_000_000n, bnb: 2_000_000_000_000_000n, hype: 10_000_000_000_000_000n, hood: 200_000_000_000_000n, arc: 50_000_000_000_000_000n, ink: 200_000_000_000_000n };
 const fmtA = (a, v, frac) => C.formatUnits(v, a.decimals, frac ?? (a.decimals > 8 ? 5 : a.decimals));
 const fmtC = (chain, v, frac) => C.formatUnits(v, NATIVE[chain].decimals, frac ?? NATIVE[chain].decimals);
 const usd = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -414,7 +414,7 @@ const SCREENS = {
     const mode = loading ? 'eclipse' : ex.fixes.length ? 'alert' : ex.score === 100 ? 'calm' : 'orbit';
     const total = B.assets.reduce((s, a) => s + (usdOf(a) || 0), 0);
     const tag = (a) => {
-      const side = !['sol', 'eth', 'btc'].includes(a.chain); // Base, BNB, HyperEVM: always say which chain
+      const side = !['sol', 'eth', 'btc'].includes(a.chain); // every other chain: always say which one
       if (isEvm(a.chain) && a.kind === 'native' && ex.ethExposed) return [side ? `${N()[a.chain].name} · key on-chain` : 'key on-chain', true];
       if (a.id === 'btc' && ex.btcFix) return ['exposed coins', true];
       if (a.unknown) return ['unknown token', true];
@@ -451,7 +451,7 @@ const SCREENS = {
     const addr = addrOf(c);
     const qr = qrcode(0, 'M'); qr.addData(addr); qr.make();
     const ex = exposure();
-    const note = { sol: 'tokens (USDC…) use this address too.', eth: 'one address for ethereum, base, bnb chain and hyperevm. tokens too.', btc: 'a new address each time keeps your key hidden.' }[c];
+    const note = { sol: 'tokens (USDC…) use this address too.', eth: 'one address for every 0x chain: ethereum, base, bnb, hyperevm, robinhood, arc, ink. tokens too.', btc: 'a new address each time keeps your key hidden.' }[c];
     render(`<div class="scr">
       ${top('home', 'RECEIVE · ' + N().label)}
       ${recvTabs(c)}
@@ -759,6 +759,7 @@ const SCREENS = {
         const ca = $('#ca').value.trim(), c = $('#tc').value;
         if (!E.validEthAddress(ca)) return setErr('not a valid contract address');
         if (!isEvm(c)) return setErr('pick a chain');
+        if (c === 'arc' && ca.toLowerCase() === ARC_USDC_ERC20) return setErr('that is your arc USDC balance already: no need to add it');
         setHole('scan');
         try {
           const info = await R.evm(c).tokenInfo(E.checksum(ca));
@@ -1207,9 +1208,10 @@ async function moveEth() {
       addLog({ kind: 'move', chain: c, amount: fmtA(t, t.balance), sym: t.sym, to: dest, id: lastId });
     }
     const l1 = nc.opStack ? (await r.l1FeeBound(160).catch(() => 0n)) * 2n : 0n;
-    const bal = await r.balance(W.eth), value = bal - spent - E.ETH.gas * f.maxFeePerGas - l1;
+    const g = c === 'eth' ? E.ETH.gas : (((await r.estimateGas({ from: W.eth, to: dest, value: 1n }).catch(() => E.ETH.gas)) * 12n) / 10n);
+    const bal = await r.balance(W.eth), value = bal - spent - g * f.maxFeePerGas - l1;
     if (value > 0n) {
-      const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...f, gas: E.ETH.gas, to: dest, value });
+      const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...f, gas: g, to: dest, value });
       lastId = (await r.send(raw)) || hash; lastChain = c;
       addLog({ kind: 'move', chain: c, amount: fmtC(c, value, 6), sym: NATIVE[c].sym, to: dest, id: lastId });
     }
@@ -1497,6 +1499,8 @@ const mktRows = (list) => (list.length ? list.map((x, i) => `<button type="butto
   : '<p class="xs mut" style="text-align:center;margin:24px 0">nothing found.</p>');
 
 // ---------- swaps ----------
+// Solana via Jupiter; 0x chains KyberSwap serves (and that have at least one token to swap into)
+const swapChains = () => ['sol', ...EVM.filter((c) => NETS.main[c].kyber && ercOf(net(), c).length + B.assets.filter((a) => a.chain === c && a.kind === 'erc20').length > 0)];
 function swapList(chain, extra) {
   const n = net(), bal = (id) => assetById(id)?.balance ?? 0n;
   if (chain === 'sol') {
@@ -1620,14 +1624,16 @@ Object.assign(SCREENS, {
       </div>${nav('market')}`);
     }
     const st = { chain: 'sol', from: 'sol', to: null, amt: '', ...(a && typeof a === 'object' ? a : {}) };
+    if (!swapChains().includes(st.chain)) st.chain = 'sol';
     const list = swapList(st.chain, st.extra);
     if (!list.some((x) => x.id === st.from)) st.from = list[0].id;
+    if (list.length < 2) return SCREENS.market({});
     if (!st.to || st.to === st.from || !list.some((x) => x.id === st.to)) st.to = (list.find((x) => x.id !== st.from && x.sym === 'USDC') || list.find((x) => x.id !== st.from)).id;
     const from = list.find((x) => x.id === st.from);
     const opt = (sel) => list.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(x.sym)}${x.unknown ? ' · unknown' : ''}${x.balance > 0n ? ' · ' + fmtA(x, x.balance) : ''}</option>`).join('');
     render(`<form class="scr" data-form="swap" autocomplete="off">
       <div class="top"><span class="mini">SWAP</span><button type="button" class="lnk xs" data-go="market">[ market ]</button><button type="button" class="lnk xs" data-go="swapcfg">[ slippage ${settings.slip / 100}% ]</button></div>
-      <div class="tabs" style="margin-top:10px;justify-content:center">${['sol', ...EVM].map((k) => `<button type="button" data-act="chain" data-c="${k}" class="${st.chain === k ? 'on' : ''}">${k.toUpperCase()}</button>`).join('')}<button type="button" data-go="xchain" title="why not between chains?">⇄ ?</button></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px"><select class="in" id="sc" aria-label="Chain" style="flex:1">${swapChains().map((k) => `<option value="${k}" ${st.chain === k ? 'selected' : ''}>${k === 'sol' ? 'solana' : N()[k].name}</option>`).join('')}</select><button type="button" class="lnk xs" data-go="xchain" title="why not between chains?">[ ⇄ ? ]</button></div>
       <label class="f" for="sf" style="display:flex;justify-content:space-between"><span>FROM</span><button type="button" class="lnk" data-act="max">bal ${fmtA(from, from.balance)} [ max ]</button></label>
       <select class="in" id="sf">${opt(st.from)}</select>
       <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${esc(st.amt)}" style="margin-top:8px" autofocus>
@@ -1660,6 +1666,7 @@ Object.assign(SCREENS, {
     function bad(m) { setHole('glitch'); setErr(m); }
     function showUsd() { const v = C.parseUnits($('#amt').value, from.decimals); const p = from.cg && B.px?.[from.cg]; $('#usdv').textContent = v && p != null ? '≈ ' + usd((Number(v) / 10 ** from.decimals) * p) : ''; }
     $('#sf').addEventListener('change', (e) => go('swap', { ...st, from: e.target.value, amt: $('#amt').value }));
+    $('#sc').addEventListener('change', (e) => go('swap', { chain: e.target.value }));
     $('#stt').addEventListener('change', (e) => { st.to = e.target.value; });
     $('#amt').addEventListener('input', showUsd);
     if (B.at == null && !B.loading) refresh().then(() => { if (screen === 'swap') go('swap', { ...st, to: $('#stt')?.value || st.to, amt: $('#amt')?.value || '' }); });
