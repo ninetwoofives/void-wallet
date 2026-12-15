@@ -5,6 +5,7 @@ import * as E from './eth.js';
 import * as Bt from './btc.js';
 import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, LIMITS } from './net.js';
 import * as PY from './pyth.js';
+import * as CL from './chainlink.js';
 import * as NFT from './nft.js';
 import * as SW from './swap.js';
 import * as QV from './vault.js';
@@ -14,7 +15,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -804,6 +805,8 @@ async function prices() {
     const j = await fetch(JUP_PRICE + missing.join(',')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
     for (const m of missing) { const v = j?.[m]?.usdPrice; if (typeof v === 'number' && v > 0) px[spl[m].cg] = v; }
   }
+  const cl = Object.keys(CL.FEEDS).filter((id) => px[id] == null); // stale on Pyth: ask Chainlink on Ethereum
+  if (cl.length) Object.assign(px, await CL.prices(R.eth(), cl).catch(() => ({})));
   if (px.solana == null) throw new Error('no SOL price');
   return px;
 }
