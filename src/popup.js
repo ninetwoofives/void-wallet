@@ -34,6 +34,7 @@ const local = area('local', localStorage), session = area('session', sessionStor
 // ---------- state ----------
 let vault = null, meta = null, settings = null;   // stored
 let KEY = null, W = null;                          // unlocked only: vault key + derived keys
+const PREVIEW = !!globalThis.VOID_PREVIEW;          // the web preview only: adds a skip
 let F = null;                                      // onboarding scratch
 let B = { loading: false, assets: [] };            // balances for the current network
 let screen = 'welcome', arg = null, acts = {}, hideBal = false;
@@ -218,8 +219,9 @@ const SCREENS = {
       <div style="display:flex;flex-direction:column;gap:8px">
         <button type="button" class="btn" data-go="pw" data-arg="create">[ CREATE WALLET ]</button>
         <div class="row2"><button type="button" class="btn small" data-go="import">[ IMPORT ]</button><button type="button" class="btn small" data-go="why" data-arg="welcome">[ WHY VOID? ]</button></div>
+        ${PREVIEW ? '<button type="button" class="lnk xs" data-act="skip" style="margin-top:6px">[ SKIP · DEMO ]</button>' : ''}
       </div>
-    </div>`);
+    </div>`, PREVIEW ? { skip() { F = { mode: 'create', mnemonic: C.newMnemonic(), pw: 'demo' }; toast('password: demo'); go('sealing'); } } : {});
   },
 
   why(back) { whySheet(back || (W ? 'settings' : 'welcome')); },

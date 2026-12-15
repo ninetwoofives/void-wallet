@@ -25,8 +25,9 @@ const mem = (seed = {}) => {
     remove: async (k) => { for (const x of [].concat(k)) m.delete(x); },
   };
 };
+globalThis.VOID_PREVIEW = true;
 globalThis.chrome = {
-  storage: { local: mem({ settings: { vaultProgram: { test: PREVIEW_PROGRAM, main: PREVIEW_PROGRAM } } }), session: mem() },
+  storage: { local: mem({ seenWhy: 1, settings: { vaultProgram: { test: PREVIEW_PROGRAM, main: PREVIEW_PROGRAM } } }), session: mem() },
   runtime: { sendMessage: async () => null, id: 'preview' },
   permissions: { request: async () => true },
 };
