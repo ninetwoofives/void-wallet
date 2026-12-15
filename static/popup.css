@@ -42,8 +42,8 @@ input.in:focus,textarea.in:focus,.btn:focus-visible,a:focus-visible,button:focus
 .words span i{display:inline-block;width:18px;text-align:right;margin-right:6px;color:var(--mut);font-style:normal}
 .blur{filter:blur(5px);user-select:none}
 .cover{position:relative}.cover .btn{position:absolute;inset:0;margin:auto;width:150px;height:40px;background:#000}
-.nav{height:50px;flex:none;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line)}
-.nav button{background:none;border:0;color:var(--mut);font:10px var(--mono);letter-spacing:2px;cursor:pointer}.nav button.on,.nav button:hover{color:var(--red)}
+.nav{height:50px;flex:none;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line)}
+.nav button{background:none;border:0;color:var(--mut);font:10px var(--mono);letter-spacing:1.5px;cursor:pointer}.nav button.on,.nav button:hover{color:var(--red)}
 .big{font-size:30px;font-weight:500;letter-spacing:1px;background:none;border:0;color:var(--txt);font-family:var(--mono);cursor:pointer;padding:0}
 .addr{word-break:break-all;font-size:12px;line-height:1.6;text-align:center;padding:10px 12px;border:1px solid var(--line);background:var(--panel);user-select:all}
 .qr{width:168px;height:168px;background:#fff;padding:8px;margin:0 auto}.qr svg{display:block;width:100%;height:100%}
@@ -113,3 +113,19 @@ input.in:focus,textarea.in:focus,.btn:focus-visible,a:focus-visible,button:focus
 .m-quake{animation:bh-quake .45s linear infinite}.m-quake .w i{animation:bh-wave 1.2s ease-out infinite}.m-quake .w i:nth-child(2){animation-delay:.4s}
 .m-dormant{filter:grayscale(1) brightness(.55)}.m-dormant .d{animation-duration:40s}.m-dormant .g{animation:none;opacity:.4}.m-dormant .oi{animation-duration:30s}
 .lnk.red,button.lnk.red{color:var(--red)}
+/* v0.4: approvals, swaps, nfts */
+.rowx{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px}.rowx .btn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:8px;padding-right:8px;min-width:0}
+.site{display:inline-block;margin-top:4px;padding:3px 8px;border:1px solid var(--line);font-size:12px;letter-spacing:1px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;background:var(--panel);border:1px solid var(--line);font:11px/1.5 var(--mono);color:var(--txt);white-space:pre-wrap;word-break:break-word}
+.nfts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.nft{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;aspect-ratio:1;background:var(--panel);border:1px solid var(--line);color:var(--txt);font:10px var(--mono);letter-spacing:1px;cursor:pointer;overflow:hidden;padding:0}
+.nft:hover{border-color:var(--red)}
+.nft img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.nft span{position:absolute;left:0;right:0;bottom:0;padding:5px 6px;background:#000c;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nft i{position:absolute;top:5px;right:6px;font-style:normal;color:var(--red);font-size:9px;letter-spacing:1px}
+.nftbig{display:flex;align-items:center;justify-content:center;margin:10px auto 0;width:180px;height:180px;border:1px solid var(--line);background:var(--panel);overflow:hidden}
+.nftbig img{width:100%;height:100%;object-fit:cover}
+.quick{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin-top:8px}
+.quick button{height:28px;background:none;border:1px solid var(--line);color:var(--mut);font:10px var(--mono);cursor:pointer;padding:0}
+.quick button:hover:not(:disabled){border-color:var(--red);color:var(--txt)}
+.quick button:disabled{opacity:.35;cursor:default}

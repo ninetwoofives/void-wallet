@@ -17,12 +17,17 @@ import * as C from '../src/core.js';
 import * as S from '../src/sol.js';
 import * as E from '../src/eth.js';
 import * as Bt from '../src/btc.js';
+import * as NFT from '../src/nft.js';
+import * as SW from '../src/swap.js';
+import { verifyMessage, verifyTypedData } from 'ethers';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { concatBytes } from '@noble/hashes/utils.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright'); // the browser preinstalled on this machine
 const EXT = path.resolve('dist'), SHOTS = process.argv[2] || 'shots', PROFILE = '/tmp/void-e2e-profile';
 rmSync(PROFILE, { recursive: true, force: true }); mkdirSync(SHOTS, { recursive: true });
 const extId = [...createHash('sha256').update(EXT).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
-const errors = [], seen = { sol: [], eth: [], btc: [] };
+const errors = [], seen = { sol: [], eth: [], btc: [], swap: [] };
 const step = (s) => console.log('·', s);
 const fail = (m) => { throw new Error(m); };
 
@@ -48,14 +53,29 @@ function solHandler(net) {
       case 'getTokenAccountsByOwner': {
         const owner = params[0], prog = params[1].programId;
         return { context: { slot: 1 }, value: mints[net].map((m) => [m, S.ataOf(owner, m, prog)]).filter(([, ata]) => vm.getAccount(ata).exists)
-          .map(([m, ata]) => ({ pubkey: ata, account: { data: { parsed: { info: { mint: m, owner, tokenAmount: { amount: String(tokAmount(net, ata)), decimals: 6 } } } } } })) };
+          .map(([m, ata]) => ({ pubkey: ata, account: { data: { parsed: { info: { mint: m, owner, state: 'initialized', tokenAmount: { amount: String(tokAmount(net, ata)), decimals: vm.getAccount(m).data[44] } } } } } })) };
       }
       case 'simulateTransaction': {
-        const r = vm.simulateTransaction(getTransactionDecoder().decode(base64.decode(params[0])));
+        // like a real node with sigVerify:false: unsigned slots get filler, signatures are not checked
+        const raw = Uint8Array.from(base64.decode(params[0]));
+        const pt = S.parseTx(raw);
+        for (let i = 0; i < pt.nSig; i++) { const o = pt.sigOff + 64 * i; if (raw.slice(o, o + 64).every((x) => x === 0)) raw.fill(7, o, o + 64); }
+        vm.withSigverify(false);
+        let r; try { r = vm.simulateTransaction(getTransactionDecoder().decode(raw)); } finally { vm.withSigverify(true); }
         const failed = typeof r.err === 'function';
         const meta = r.meta();
-        return { context: { slot: 1 }, value: { err: failed ? String(r.err()) : null, logs: meta.logs(), unitsConsumed: Number(meta.computeUnitsConsumed()) } };
+        let accounts = null;
+        const want = params[1]?.accounts?.addresses;
+        if (want && !failed) {
+          const post = r.postAccounts();
+          accounts = want.map((a) => {
+            const x = post.find((y) => y.address === a) || (vm.getAccount(a).exists ? { ...vm.getAccount(a), address: a } : null);
+            return x && x.lamports > 0n ? { lamports: Number(x.lamports), owner: x.programAddress, data: [base64.encode(x.data), 'base64'], executable: false } : null;
+          });
+        }
+        return { context: { slot: 1 }, value: { err: failed ? String(r.err()) : null, logs: meta.logs(), unitsConsumed: Number(meta.computeUnitsConsumed()), accounts } };
       }
+      case 'getMultipleAccounts': return { context: { slot: 1 }, value: params[0].map((a) => { const x = vm.getAccount(a); return x.exists ? { lamports: Number(x.lamports), owner: x.programAddress, data: [base64.encode(x.data), 'base64'], executable: false } : null; }) };
       case 'sendTransaction': {
         const raw = base64.decode(params[0]);
         const r = vm.sendTransaction(getTransactionDecoder().decode(raw));
@@ -73,7 +93,9 @@ function solHandler(net) {
 // ---------------- Ethereum: stateful node ----------------
 const CHAIN = { test: 11155111n, main: 1n };
 const ERC_USDC = { test: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', main: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' };
-const eth = { test: { bal: {}, nonce: {}, tok: {} }, main: { bal: {}, nonce: {}, tok: {} } };
+const eth = { test: { bal: {}, nonce: {}, tok: {}, allow: {} }, main: { bal: {}, nonce: {}, tok: {}, allow: {} } };
+const ROUTER = SW.KYBER_ROUTER.toLowerCase(), NATIVE_E = SW.ETH_NATIVE.toLowerCase();
+const word = (h) => h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const BASE = 1_000_000_000n, TIP = 1_500_000_000n;
 function ethHandler(net) {
   const st = eth[net], lc = (a) => a.toLowerCase();
@@ -90,10 +112,13 @@ function ethHandler(net) {
         if (data.startsWith('0x70a08231')) return '0x' + tokBal(to, '0x' + data.slice(34)).toString(16).padStart(64, '0');
         if (data === E.erc20.decimals) return '0x' + '6'.padStart(64, '0');
         if (data === E.erc20.symbol) return '0x' + Buffer.from('MOCK'.padEnd(32, '\0')).toString('hex');
+        if (data.startsWith('0xdd62ed3e')) return '0x' + (st.allow[lc(to)]?.['0x' + data.slice(34, 74)]?.['0x' + data.slice(98, 138)] ?? 0n).toString(16).padStart(64, '0');
         return '0x';
       }
       case 'eth_estimateGas': {
         const { from, to, value, data } = params[0];
+        if (data?.startsWith('0x095ea7b3')) return '0xb000';
+        if (lc(to) === ROUTER) { routerSwap(st, lc(from), BigInt(value || 0), data, true); return '0x30000'; }
         if (data && data !== '0x') { const t = E.erc20.decodeTransfer(data); if (!t || tokBal(to, from) < t.amount) fail('execution reverted: transfer amount exceeds balance'); return '0xd6d8'; }
         if (BigInt(value) > (st.bal[lc(from)] ?? 0n)) fail('insufficient funds for transfer');
         return '0x5208';
@@ -106,7 +131,11 @@ function ethHandler(net) {
         const cost = t.value + gasCost;
         if ((st.bal[from] ?? 0n) < t.value + t.gasLimit * t.maxFeePerGas) fail('insufficient funds for gas * price + value');
         st.bal[from] -= cost; st.nonce[from] = t.nonce + 1;
-        if (t.data && t.data !== '0x') {
+        if (t.data?.startsWith('0x095ea7b3')) {
+          const tk = lc(t.to), sp = '0x' + t.data.slice(34, 74);
+          ((st.allow[tk] ||= {})[from] ||= {})[sp] = BigInt('0x' + t.data.slice(74));
+        } else if (lc(t.to) === ROUTER) routerSwap(st, from, t.value, t.data, false);
+        else if (t.data && t.data !== '0x') {
           const x = E.erc20.decodeTransfer(t.data), tk = lc(t.to);
           if (!x || tokBal(tk, from) < x.amount) fail('token transfer would revert');
           st.tok[tk][from] -= x.amount; st.tok[tk][lc(x.to)] = tokBal(tk, x.to) + x.amount;
@@ -118,6 +147,23 @@ function ethHandler(net) {
     }
     fail('unmocked eth ' + method);
   };
+}
+
+// The mock KyberSwap router: data = 0xdeadbeef | tokenIn | tokenOut | amountIn | amountOut
+function routerSwap(st, from, value, data, dry) {
+  const tin = '0x' + data.slice(34, 74), tout = '0x' + data.slice(98, 138), ain = BigInt('0x' + data.slice(138, 202)), aout = BigInt('0x' + data.slice(202, 266));
+  if (!data.startsWith('0xdeadbeef')) fail('router: bad call');
+  if (tin === NATIVE_E) { if (value !== ain) fail('router: value mismatch'); }
+  else {
+    const al = st.allow[tin]?.[from]?.[ROUTER] ?? 0n;
+    if (al < ain) fail('router: allowance too low');
+    if ((st.tok[tin]?.[from] ?? 0n) < ain) fail('router: balance too low');
+    if (!dry) { st.allow[tin][from][ROUTER] = al - ain; st.tok[tin][from] -= ain; }
+  }
+  if (dry) return;
+  if (tout === NATIVE_E) st.bal[from] = (st.bal[from] ?? 0n) + aout;
+  else (st.tok[tout] ||= {})[from] = (st.tok[tout][from] ?? 0n) + aout;
+  seen.swap.push({ tin, tout, ain, aout });
 }
 
 // ---------------- Bitcoin: Esplora with signature checks ----------------
@@ -185,12 +231,53 @@ await ctx.route('https://mempool.space/signet/api/**', (r) => btcRoute('test', r
 await ctx.route(/^https:\/\/mempool\.space\/api\//, (r) => btcRoute('main', r));
 await ctx.route('https://api.coingecko.com/**', (r) => r.fulfill({ json: { solana: { usd: 100 }, ethereum: { usd: 3000 }, bitcoin: { usd: 90000 }, 'usd-coin': { usd: 1 }, tether: { usd: 1 }, dai: { usd: 1 }, bonk: { usd: 0.00002 }, 'jupiter-exchange-solana': { usd: 0.5 } } }));
 
+// Jupiter (mainnet): SOL -> USDC from a pool that pre-signs its side. The "jupiter" program is the memo program copied to Jupiter's address.
+const pool = C.randomBytes(32), POOL = S.solAddress(pool);
+{
+  const memo = svm.main.getAccount('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+  svm.main.setAccount({ address: SW.JUP_PROGRAM, data: memo.data, executable: true, lamports: memo.lamports, programAddress: memo.programAddress, space: BigInt(memo.data.length) });
+  svm.main.airdrop(POOL, lamports(1_000_000_000n));
+  svm.main.setAccount({ address: S.ataOf(POOL, USDC.main), data: packTok(USDC.main, POOL, 1_000_000_000n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
+}
+await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
+  const u = new URL(route.request().url());
+  if (u.pathname.endsWith('/quote')) {
+    const amount = BigInt(u.searchParams.get('amount')), out = amount / 10n; // 1 SOL = 100 USDC
+    return route.fulfill({ json: { inputMint: u.searchParams.get('inputMint'), outputMint: u.searchParams.get('outputMint'), inAmount: String(amount), outAmount: String(out), otherAmountThreshold: String((out * 995n) / 1000n), priceImpactPct: '0.0004', routePlan: [{ swapInfo: { label: 'Mock AMM' } }] } });
+  }
+  const body = JSON.parse(route.request().postData()), user = body.userPublicKey, q = body.quoteResponse;
+  const ixs = [S.ix.cuLimit(200_000), S.ix.transfer(user, POOL, BigInt(q.inAmount)), S.ix.createAtaIdempotent(user, S.ataOf(user, USDC.main), user, USDC.main, S.PROGRAM.token),
+    S.ix.transferChecked(S.ataOf(POOL, USDC.main), USDC.main, S.ataOf(user, USDC.main), POOL, BigInt(q.outAmount), 6, S.PROGRAM.token), { programId: SW.JUP_PROGRAM, keys: [], data: new TextEncoder().encode('route') }];
+  const m = S.compileMessage(user, ixs, svm.main.latestBlockhash());
+  if (m.signers.join() !== [user, POOL].join()) return route.fulfill({ status: 500, body: 'signers' });
+  const tx = concatBytes(Uint8Array.of(2), new Uint8Array(64), ed25519.sign(m.bytes, pool), m.bytes);
+  route.fulfill({ json: { swapTransaction: base64.encode(tx), lastValidBlockHeight: 1000 } });
+});
+// KyberSwap (mainnet): ETH <-> USDC at $3000
+await ctx.route('https://aggregator-api.kyberswap.com/ethereum/api/v1/**', async (route) => {
+  const u = new URL(route.request().url());
+  if (route.request().headers()['x-client-id'] !== 'void-wallet') errors.push('kyber: no client id');
+  if (u.pathname.endsWith('/routes')) {
+    const tin = u.searchParams.get('tokenIn').toLowerCase(), tout = u.searchParams.get('tokenOut').toLowerCase(), ain = BigInt(u.searchParams.get('amountIn'));
+    const aout = tin === NATIVE_E ? (ain * 3000n) / 10n ** 12n : (ain * 10n ** 12n) / 3000n;
+    return route.fulfill({ json: { code: 0, data: { routerAddress: SW.KYBER_ROUTER, routeSummary: { tokenIn: tin, tokenOut: tout, amountIn: String(ain), amountOut: String(aout), amountInUsd: '1', amountOutUsd: '0.999', route: [[{ exchange: 'mock-pool' }]] } } } });
+  }
+  const b = JSON.parse(route.request().postData()), s = b.routeSummary;
+  const data = '0xdeadbeef' + word(s.tokenIn) + word(s.tokenOut) + word(BigInt(s.amountIn).toString(16)) + word(BigInt(s.amountOut).toString(16));
+  route.fulfill({ json: { code: 0, data: { amountIn: s.amountIn, amountOut: s.amountOut, routerAddress: SW.KYBER_ROUTER, data, transactionValue: s.tokenIn === NATIVE_E ? s.amountIn : '0', gas: '180000' } } });
+});
+// an NFT's metadata and picture, and a test website
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DwHwyBNAMDA8N/BgB1fwX7WVhGQgAAAABJRU5ErkJggg==', 'base64');
+await ctx.route('https://nft.test/**', (r) => (r.request().url().endsWith('.json') ? r.fulfill({ json: { name: 'Void #1', image: 'https://nft.test/1.png' } }) : r.fulfill({ contentType: 'image/png', body: PNG })));
+await ctx.route('https://dapp.test/**', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>dapp</title><p>test dapp</p>' }));
+
 const page = await ctx.newPage();
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.text()) && errors.push('console: ' + m.text()));
 let n = 0; const shot = async (name) => page.screenshot({ path: `${SHOTS}/${String(++n).padStart(2, '0')}-${name}.png` });
 const click = (sel) => page.locator(sel).first().click();
-const hold = async (sel) => { const b = page.locator(sel).first(); const box = await b.boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.waitForTimeout(1600); await page.mouse.up(); };
+const waitOr = async (sel) => { try { await page.waitForSelector(sel, { timeout: 15000 }); } catch (e) { await shot('FAILED'); throw new Error(`${sel} never showed; screen error: ${await page.locator('#err').textContent().catch(() => '?')}`); } };
+const hold = async (sel, pg = page) => { const b = pg.locator(sel).first(); await b.waitFor(); const box = await b.boundingBox(); await pg.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await pg.mouse.down(); await pg.waitForTimeout(1600); await pg.mouse.up(); };
 const holeMode = () => page.locator('#hole').getAttribute('class');
 const review = async (asset, to, amount) => {
   await click('[data-go="send"]'); await page.waitForSelector('#as');
@@ -216,6 +303,14 @@ svm.test.setAccount({ address: S.ataOf(me.sol, USDC.test), data: packTok(USDC.te
 Object.assign(eth.test, { bal: { [me.eth0]: 5n * 10n ** 16n }, nonce: { [me.eth0]: 1 }, tok: { [ERC_USDC.test]: { [me.eth0]: 10_000_000n } } });
 btcFund('test', me.btc('test', 0, 0), 40_000, true);
 btcFund('test', me.btc('test', 0, 1), 100_000);
+const NFT_MINT = S.solAddress(C.randomBytes(32)); mints.test.push(NFT_MINT);
+{
+  const str = (s, pad) => { const b = new TextEncoder().encode(s.padEnd(pad, '\0')); const o = new Uint8Array(4 + b.length); new DataView(o.buffer).setUint32(0, b.length, true); o.set(b, 4); return o; };
+  const md = Uint8Array.from([4, ...new Uint8Array(32), ...base58.decode(NFT_MINT), ...str('Void #1', 32), ...str('VOID', 10), ...str('https://nft.test/1.json', 200), 0, 0]);
+  svm.test.setAccount({ address: NFT_MINT, data: packMint(0), executable: false, lamports: lamports(2_000_000n), programAddress: S.PROGRAM.token, space: 82n });
+  svm.test.setAccount({ address: S.ataOf(me.sol, NFT_MINT), data: packTok(NFT_MINT, me.sol, 1n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
+  svm.test.setAccount({ address: NFT.metadataPda(NFT_MINT), data: md, executable: false, lamports: lamports(5_000_000n), programAddress: NFT.METADATA_PROGRAM, space: BigInt(md.length) });
+}
 step('wallet created, testnet funded');
 await click('#done');
 for (const lab of await page.locator('label.f').allTextContents()) { const i = +lab.match(/#(\d+)/)[1] - 1; await page.locator(`button[data-act="pick"][data-i="${i}"][data-w="${words[i]}"]`).click(); }
@@ -275,6 +370,7 @@ await click('text=[ HOME ]');
 
 // ---------------- mainnet ----------------
 svm.main.airdrop(me.sol, lamports(3_000_000_000n)); // $300 at the mock price
+eth.main.bal[me.eth0] = 5n * 10n ** 16n; // 0.05 ETH = $150
 await click('[data-go="settings"]'); await click('[data-go="net"]'); await page.waitForTimeout(300); await shot('net-switch');
 await hold('[data-hold="toMain"]'); await page.waitForSelector('text=tick the box first');
 await page.check('#ack'); await hold('[data-hold="toMain"]');
@@ -293,8 +389,128 @@ const left = svm.main.getBalance(me.sol);
 step(`mainnet: 0.5 SOL sent and executed (fee + priority ${3_000_000_000n - 500_000_000n - left} lamports)`);
 await click('text=[ HOME ]'); await page.waitForTimeout(400);
 await click('[data-go="log"]'); await page.waitForTimeout(200); await shot('log-main');
+
+// ---- swaps (mainnet) ----
+const toHome = async () => { await click('[data-go="home"]'); await page.waitForSelector('text=MAINNET · REAL MONEY'); await page.waitForTimeout(1200); };
+await toHome();
+await click('nav [data-go="swap"]'); await page.waitForSelector('text=[ GET QUOTE ]'); await page.waitForSelector('.quick button'); await page.waitForTimeout(300);
+await click('.quick button >> text=$5');
+if ((await page.inputValue('#amt')) !== '0.05') fail('quick $5 should fill 0.05 SOL, got ' + (await page.inputValue('#amt')));
+await page.fill('#amt', '0.1'); await shot('swap');
+await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await page.waitForTimeout(300); await shot('swap-review-sol');
+for (const want of ['jupiter program only', '≈ 10 USDC', '$10.00 out · under $100.00 limit']) if (!(await page.locator(`text=${want}`).count())) fail('swap review missing: ' + want);
+await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 10_000_000n) fail('jupiter swap: USDC not received');
+step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arrived)');
+await toHome();
+await click('nav [data-go="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
+await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await shot('swap-review-eth');
+if (!(await page.locator('text=kyberswap router').count())) fail('router not checked');
+await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (eth.main.tok[ERC_USDC.main]?.[me.eth0] !== 30_000_000n) fail('kyber swap: USDC not received');
+step('swap ETH → USDC via kyberswap (30 USDC arrived)');
+await toHome();
+await click('nav [data-go="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
+await page.selectOption('#sf', 'erc20:' + ERC_USDC.main); await page.waitForTimeout(200);
+await page.fill('#amt', '5'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW');
+if (!(await page.locator('text=approves exactly 5 USDC, not unlimited').count())) fail('no exact approval');
+await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (eth.main.tok[ERC_USDC.main][me.eth0] !== 25_000_000n || eth.main.allow[ERC_USDC.main][me.eth0][ROUTER] !== 0n) fail('usdc → eth swap wrong');
+step('swap USDC → ETH: exact approval, then swap (allowance back to 0)');
+
+// ---- send limit off + quick amounts on send ----
+await toHome();
+await click('nav [data-go="settings"]'); await click('[data-act="limit"][data-m="0"]'); await page.waitForSelector('text=turn off the send limit'); await shot('limit-off');
+await hold('[data-hold="off"]'); await page.waitForSelector('text=tick the box first');
+await page.check('#ack'); await hold('[data-hold="off"]'); await page.waitForSelector('text=send limit');
+await toHome();
+await click('[data-go="send"]'); await page.waitForSelector('#as'); await page.selectOption('#as', 'sol'); await page.waitForTimeout(150);
+await click('.quick button >> text=$100');
+if ((await page.inputValue('#amt')) !== '1') fail('quick $100 should fill 1 SOL, got ' + (await page.inputValue('#amt')));
+await shot('send-quick');
+await page.fill('#to', dest); await page.fill('#amt', '2'); await click('text=[ REVIEW ]'); await page.waitForSelector('text=network:', { timeout: 15000 });
+if (!(await page.locator('text=$200.00 · no send limit').count()) || !(await page.locator('text=HOLD TO SIGN · REAL').count())) fail('limit off not applied');
+step('limit off: $200 send allowed after tick + hold; quick $5/$100 fill the right amounts');
+await click('[aria-label="Back"]'); await page.waitForTimeout(200);
+await click('[aria-label="Back"]'); await page.waitForSelector('text=MAINNET · REAL MONEY');
 await click('[data-go="settings"]'); await click('[data-go="net"]'); await click('text=[ BACK TO TESTNET ]');
 await page.waitForSelector('text=TESTNET · NO VALUE'); step('back to testnet');
+
+// ---- NFTs (devnet) ----
+await click('nav [data-go="nfts"]'); await page.waitForSelector('.nft', { timeout: 15000 }); await page.waitForTimeout(300); await shot('nfts');
+if (await page.locator('.nft img').count()) fail('pictures should be off by default');
+await click('text=[ pics on ]'); await page.waitForSelector('.nft img', { timeout: 10000 }); await page.waitForTimeout(300); await shot('nfts-pictures');
+await click('.nft'); await page.waitForSelector('text=SEND TO');
+await page.fill('#to', friend); await click('text=[ REVIEW ]'); await page.waitForSelector('text=network:', { timeout: 15000 }); await shot('review-nft');
+await hold('[data-hold="sign"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (tokAmount('test', S.ataOf(friend, NFT_MINT)) !== 1n || tokAmount('test', S.ataOf(me.sol, NFT_MINT)) !== 0n) fail('nft not moved');
+step('NFT: listed from on-chain metadata, picture after opt-in, sent on the token program');
+await click('text=[ HOME ]');
+
+// ---- connecting a website (devnet / sepolia) ----
+const dapp = await ctx.newPage();
+dapp.on('pageerror', (e) => errors.push('dapp pageerror: ' + e.message));
+await dapp.goto('https://dapp.test/');
+await dapp.waitForFunction(() => window.__voidWallet && window.ethereum?.chainId === '0xaa36a7', null, { timeout: 10000 });
+const announced = await dapp.evaluate(() => new Promise((res) => { const l = []; window.addEventListener('eip6963:announceProvider', (e) => l.push(e.detail.info.name)); window.dispatchEvent(new Event('eip6963:requestProvider')); setTimeout(() => res(l), 200); }));
+if (!announced.includes('Void Wallet')) fail('EIP-6963 not announced');
+const approval = async (run, act, name) => {
+  const waitWin = ctx.waitForEvent('page', { predicate: (p) => p.url().includes('popup.html?req='), timeout: 15000 });
+  const res = run();
+  const win = await waitWin;
+  win.on('pageerror', (e) => errors.push('approval pageerror: ' + e.message));
+  await win.waitForSelector('.rowx', { timeout: 20000 }); await win.waitForTimeout(400);
+  if (name) await win.screenshot({ path: `${SHOTS}/${String(++n).padStart(2, '0')}-${name}.png` });
+  const text = await win.locator('body').innerText();
+  await act(win, text);
+  return { res: await res, text };
+};
+const yes = async (w) => w.click('[data-act="yes"]');
+const holdYes = async (w) => hold('[data-hold="yes"]', w);
+const no = async (w) => w.click('[data-act="no"]');
+const meEth = me.eth1; // the shield moved ETH to index 1
+let r = await approval(() => dapp.evaluate(() => window.ethereum.request({ method: 'eth_requestAccounts' })), yes, 'connect-eth');
+if (r.res[0] !== meEth || !r.text.includes('dapp.test')) fail('eth connect: ' + JSON.stringify(r.res));
+r = await approval(() => dapp.evaluate((a) => window.ethereum.request({ method: 'personal_sign', params: ['0x' + [...new TextEncoder().encode('hello void')].map((b) => b.toString(16).padStart(2, '0')).join(''), a] }), meEth), holdYes);
+if (verifyMessage('hello void', r.res).toLowerCase() !== meEth) fail('personal_sign wrong');
+const permit = { domain: { name: 'USDC', version: '2', chainId: 11155111, verifyingContract: E.checksum(ERC_USDC.test) }, primaryType: 'Permit',
+  types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] },
+  message: { owner: E.checksum(meEth), spender: '0x000000000022D473030F116dDEE9F6B43aC78BA3', value: '1000000', nonce: 0, deadline: 1900000000 } };
+r = await approval(() => dapp.evaluate(([a, d]) => window.ethereum.request({ method: 'eth_signTypedData_v4', params: [a, d] }), [meEth, JSON.stringify(permit)]), holdYes, 'sign-permit');
+if (!r.text.includes('spend your tokens')) fail('permit not flagged');
+const { EIP712Domain, ...ptypes } = permit.types;
+if (verifyTypedData(permit.domain, ptypes, permit.message, r.res).toLowerCase() !== meEth) fail('typed data signature wrong');
+const sink = '0x' + 'cd'.repeat(20);
+r = await approval(() => dapp.evaluate(([a, to]) => window.ethereum.request({ method: 'eth_sendTransaction', params: [{ from: a, to, value: '0x38d7ea4c68000' }] }), [meEth, sink]), holdYes, 'dapp-eth-tx');
+if (eth.test.bal[sink] !== 10n ** 15n || !/^0x[0-9a-f]{64}$/.test(r.res)) fail('dapp eth tx not applied');
+const siwe = `evil.test wants you to sign in with your Ethereum account:\n${E.checksum(meEth)}\n\nURI: https://evil.test\nVersion: 1\nChain ID: 11155111\nNonce: 12345678\nIssued At: 2026-12-15T00:00:00Z`;
+r = await approval(() => dapp.evaluate(([a, m]) => window.ethereum.request({ method: 'personal_sign', params: [m, a] }).catch((e) => ({ code: e.code })), [meEth, siwe]), no, 'siwe-wrong-site');
+if (!r.text.includes('WRONG SITE') || r.res.code !== 4001) fail('sign-in for another site not blocked');
+step('ethereum site: EIP-6963, connect, personal_sign, permit flagged + signed, tx sent, other-site sign-in blocked');
+
+await dapp.evaluate(() => { window.__w = []; window.dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: { register: (w) => { window.__w.push(w); return () => {}; } } })); });
+r = await approval(() => dapp.evaluate(async () => (await window.__w[0].features['standard:connect'].connect()).accounts.map((a) => a.address)), yes);
+if (r.res[0] !== me.sol) fail('solana connect');
+r = await approval(() => dapp.evaluate(async () => { const w = window.__w[0]; const [o] = await w.features['solana:signMessage'].signMessage({ account: w.accounts[0], message: new TextEncoder().encode('sign in to dapp.test') }); return Array.from(o.signature); }), holdYes);
+if (!ed25519.verify(Uint8Array.from(r.res), new TextEncoder().encode('sign in to dapp.test'), base58.decode(me.sol))) fail('solana signMessage wrong');
+const friend2 = S.solAddress(C.randomBytes(32));
+const unsigned = (ixs) => base64.encode(concatBytes(Uint8Array.of(1), new Uint8Array(64), S.compileMessage(me.sol, ixs, svm.test.latestBlockhash()).bytes));
+const sendTx = (b64) => dapp.evaluate(async (b) => { const w = window.__w[0]; try { const [o] = await w.features['solana:signAndSendTransaction'].signAndSendTransaction({ account: w.accounts[0], transaction: Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), chain: 'solana:devnet' }); return Array.from(o.signature); } catch (e) { return { code: e.code }; } }, b64);
+r = await approval(() => sendTx(unsigned([S.ix.transfer(me.sol, friend2, 10_000_000n)])), holdYes, 'dapp-sol-tx');
+if (!/SOL[\s\S]*−0\.010005/.test(r.text)) fail('balance change not shown: ' + r.text.slice(0, 300));
+if (svm.test.getBalance(friend2) !== 10_000_000n) fail('dapp solana tx not executed');
+const assign = { programId: S.PROGRAM.system, keys: [{ pubkey: me.sol, isSigner: true, isWritable: true }], data: Uint8Array.of(1, 0, 0, 0, ...base58.decode(S.PROGRAM.token)) };
+r = await approval(() => sendTx(unsigned([assign])), no, 'drainer-blocked');
+if (!r.text.includes('UNSAFE · BLOCKED') || r.res.code !== 4001) fail('assign drainer not blocked');
+step('solana site: wallet standard connect, signMessage, tx with balance preview executed, drainer blocked');
+
+await page.bringToFront();
+await click('nav [data-go="settings"]'); await click('[data-go="sites"]'); await page.waitForSelector('text=dapp.test'); await shot('sites');
+await click('[data-act="rm"]'); await page.waitForSelector('text=none.');
+await dapp.waitForFunction(() => window.ethereum.selectedAddress === null && window.__w[0].accounts.length === 0, null, { timeout: 5000 });
+if ((await dapp.evaluate(() => window.ethereum.request({ method: 'eth_accounts' }))).length) fail('still connected');
+step('disconnect from settings: the site loses both accounts at once');
+await click('[aria-label="Back"]'); await click('nav [data-go="home"]'); await page.waitForSelector('text=TESTNET · NO VALUE');
 
 await page.reload(); await page.waitForSelector('text=TESTNET · NO VALUE'); step('session survives reopen');
 await click('text=[ lock ]'); await page.waitForSelector('#pw', { timeout: 5000 });

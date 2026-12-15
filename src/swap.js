@@ -1,0 +1,62 @@
+// Swaps: Jupiter on Solana, KyberSwap on Ethereum. Both are mainnet-only aggregators.
+import { base64 } from '@scure/base';
+
+export const WSOL = 'So11111111111111111111111111111111111111112';
+export const ETH_NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE'; // the usual stand-in address for native ETH
+export const SLIPPAGES = [50, 100, 300];
+export const JUP_PROGRAM = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
+// KyberSwap's MetaAggregationRouterV2 on Ethereum. A build that points anywhere else is refused.
+export const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
+
+async function json(r) {
+  const t = await r.text(); let j; try { j = JSON.parse(t); } catch { throw new Error(`swap api ${r.status}`); }
+  if (!r.ok) throw new Error(j.error || j.message || `swap api ${r.status}`);
+  return j;
+}
+
+// Jupiter: the keyless lite host, or api.jup.ag with a free key from developers.jup.ag.
+export function jupiter(key, fetchFn = (...a) => fetch(...a)) {
+  const base = key ? 'https://api.jup.ag/swap/v1' : 'https://lite-api.jup.ag/swap/v1';
+  const headers = { 'content-type': 'application/json', ...(key ? { 'x-api-key': key } : {}) };
+  return {
+    async quote({ inputMint, outputMint, amount, slippageBps }) {
+      const q = new URLSearchParams({ inputMint, outputMint, amount: String(amount), slippageBps: String(slippageBps), restrictIntermediateTokens: 'true' });
+      const j = await json(await fetchFn(`${base}/quote?${q}`, { headers }));
+      if (!j.outAmount) throw new Error('no route');
+      return { raw: j, inAmount: BigInt(j.inAmount), outAmount: BigInt(j.outAmount), minOut: BigInt(j.otherAmountThreshold), impact: Number(j.priceImpactPct || 0) * 100,
+        route: [...new Set((j.routePlan || []).map((r) => r.swapInfo?.label).filter(Boolean))].join(' → ') || 'jupiter' };
+    },
+    async transaction(quote, user) {
+      const j = await json(await fetchFn(`${base}/swap`, { method: 'POST', headers, body: JSON.stringify({
+        quoteResponse: quote.raw, userPublicKey: user, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
+        prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 1_000_000, priorityLevel: 'medium' } },
+      }) }));
+      if (!j.swapTransaction) throw new Error('no swap transaction');
+      return base64.decode(j.swapTransaction);
+    },
+  };
+}
+
+// KyberSwap aggregator on Ethereum mainnet. Sends no key, only a client name.
+export function kyber(fetchFn = (...a) => fetch(...a)) {
+  const base = 'https://aggregator-api.kyberswap.com/ethereum/api/v1', headers = { 'content-type': 'application/json', 'x-client-id': 'void-wallet' };
+  return {
+    async quote({ tokenIn, tokenOut, amount }) {
+      const q = new URLSearchParams({ tokenIn, tokenOut, amountIn: String(amount) });
+      const j = await json(await fetchFn(`${base}/routes?${q}`, { headers }));
+      if (j.code !== 0 || !j.data?.routeSummary) throw new Error(j.message || 'no route');
+      const s = j.data.routeSummary;
+      const ins = Number(s.amountInUsd || 0), outs = Number(s.amountOutUsd || 0);
+      return { raw: s, router: j.data.routerAddress, inAmount: BigInt(s.amountIn), outAmount: BigInt(s.amountOut), impact: ins > 0 ? Math.max(0, ((ins - outs) / ins) * 100) : 0,
+        route: [...new Set((s.route || []).flat().map((h) => h.exchange).filter(Boolean))].join(' → ') || 'kyberswap' };
+    },
+    async transaction(quote, user, slippageBps) {
+      const j = await json(await fetchFn(`${base}/route/build`, { method: 'POST', headers, body: JSON.stringify({
+        routeSummary: quote.raw, sender: user, recipient: user, slippageTolerance: slippageBps, deadline: Math.floor(Date.now() / 1000) + 1200,
+      }) }));
+      if (j.code !== 0 || !j.data?.data) throw new Error(j.message || 'build failed');
+      const d = j.data;
+      return { to: d.routerAddress, data: d.data, value: BigInt(d.transactionValue || 0), gas: BigInt(d.gas || 0), outAmount: BigInt(d.amountOut) };
+    },
+  };
+}
