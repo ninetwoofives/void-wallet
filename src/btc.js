@@ -1,0 +1,97 @@
+// Bitcoin: BIP-84 native SegWit (P2WPKH). Each address shows only a hash of its key
+// until it spends, so the wallet never reuses addresses and spends exposed coins first.
+import * as btc from '@scure/btc-signer';
+import { HDKey } from '@scure/bip32';
+import { hex } from '@scure/base';
+
+export const BTC = { sym: 'BTC', decimals: 8, dust: 546n };
+export const NETWORKS = { main: btc.NETWORK, test: btc.TEST_NETWORK }; // test = signet (tb1…)
+export const btcPath = (net, chain, i) => `m/84'/${net === 'main' ? 0 : 1}'/0'/${chain}/${i}`;
+
+export function btcKey(seed, net, chain, i) {
+  const k = HDKey.fromMasterSeed(seed).derive(btcPath(net, chain, i));
+  return { priv: k.privateKey, pub: k.publicKey, address: btc.p2wpkh(k.publicKey, NETWORKS[net]).address, chain, i };
+}
+export function outScript(address, net) {
+  try { return btc.OutScript.encode(btc.Address(NETWORKS[net]).decode(address)); } catch { return null; }
+}
+export const validBtcAddress = (a, net) => typeof a === 'string' && a.length < 100 && !!outScript(a.trim(), net);
+
+// virtual size of each output type, for fee estimates
+function outVsize(script) {
+  const t = btc.OutScript.decode(script).type;
+  return { wpkh: 31, tr: 43, wsh: 43, sh: 32, pkh: 34 }[t] ?? 43;
+}
+export const IN_VSIZE = 68, OVERHEAD = 11;
+
+// Picks coins (already-exposed addresses first, then largest), builds and signs.
+// utxos: [{ txid, vout, value(bigint), key: {priv, pub}, exposed }]
+export function buildSend({ utxos, to, amount, feeRate, changeAddress, net, sweep = false }) {
+  const n = NETWORKS[net], toScript = outScript(to, net);
+  if (!toScript) throw new Error('bad address');
+  const rate = BigInt(Math.max(1, Math.ceil(feeRate)));
+  const pool = [...utxos].sort((a, b) => (b.exposed - a.exposed) || (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
+  const chosen = []; let total = 0n;
+  const fee = (ins, outs) => BigInt(OVERHEAD + ins * IN_VSIZE) * rate + outs * rate;
+  const destV = BigInt(outVsize(toScript)), changeV = 31n;
+  let send = amount, change = 0n, f = 0n;
+  if (sweep) {
+    chosen.push(...pool); total = pool.reduce((s, u) => s + u.value, 0n);
+    f = fee(chosen.length, destV); send = total - f;
+    if (send < BTC.dust) throw new Error('too small to cover the fee');
+  } else {
+    for (const u of pool) {
+      chosen.push(u); total += u.value;
+      f = fee(chosen.length, destV + changeV);
+      if (total >= amount + f) break;
+    }
+    if (total < amount + f) throw new Error('not enough BTC (incl. fee)');
+    change = total - amount - f;
+    if (change < BTC.dust) { f += change; change = 0n; } // dust goes to the miner
+    if (amount < BTC.dust) throw new Error('amount below dust (546 sats)');
+  }
+  const tx = new btc.Transaction();
+  for (const u of chosen) tx.addInput({ txid: u.txid, index: u.vout, witnessUtxo: { script: btc.p2wpkh(u.key.pub, n).script, amount: u.value } });
+  tx.addOutput({ script: toScript, amount: send });
+  if (change > 0n) tx.addOutputAddress(changeAddress, change, n);
+  chosen.forEach((u, i) => tx.signIdx(u.key.priv, i));
+  tx.finalize();
+  return { hex: tx.hex, txid: tx.id, fee: f, vsize: tx.vsize, send, change, inputs: chosen.length };
+}
+
+// Esplora API (mempool.space and blockstream.info speak it)
+export function esplora(base, fetchFn = (...a) => fetch(...a)) {
+  const get = async (path, text) => { const r = await fetchFn(base + path); if (!r.ok) throw new Error(`api ${r.status}`); return text ? r.text() : r.json(); };
+  return {
+    address: (a) => get(`/address/${a}`),
+    utxos: (a) => get(`/address/${a}/utxo`),
+    status: (txid) => get(`/tx/${txid}/status`),
+    async feeRate() {
+      try { const f = await get('/v1/fees/recommended'); return f.halfHourFee || f.fastestFee; }
+      catch { const f = await get('/fee-estimates'); return Math.ceil(f['3'] || f['6'] || 2); }
+    },
+    async broadcast(txHex) {
+      const r = await fetchFn(base + '/tx', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: txHex });
+      const body = await r.text(); if (!r.ok) throw new Error(body.slice(0, 160) || `api ${r.status}`); return body.trim();
+    },
+  };
+}
+
+// Walks receive (0) and change (1) addresses until `gap` unused in a row.
+export async function scan(seed, net, api, gap = 5) {
+  const used = [], next = {};
+  for (const chain of [0, 1]) {
+    let empty = 0;
+    for (let i = 0; empty < gap && i < 200; i++) {
+      const k = btcKey(seed, net, chain, i), a = await api.address(k.address);
+      const cs = a.chain_stats, ms = a.mempool_stats;
+      const txs = cs.tx_count + ms.tx_count;
+      if (!txs) { if (next[chain] == null) next[chain] = i; empty++; continue; }
+      empty = 0;
+      const balance = BigInt(cs.funded_txo_sum - cs.spent_txo_sum + ms.funded_txo_sum - ms.spent_txo_sum);
+      used.push({ ...k, balance, exposed: cs.spent_txo_count + ms.spent_txo_count > 0 });
+    }
+  }
+  return { used, nextReceive: next[0] ?? 0, nextChange: next[1] ?? 0, balance: used.reduce((s, u) => s + u.balance, 0n) };
+}
+export { hex };

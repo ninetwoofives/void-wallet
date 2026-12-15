@@ -1,0 +1,36 @@
+{
+  "name": "void-wallet",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/unit.test.mjs test/chains.test.mjs",
+    "build": "node build.mjs",
+    "zip": "node build.mjs --zip",
+    "e2e": "node test/e2e.browser.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@noble/post-quantum": "^0.8.0",
+    "@scure/base": "^2.5.1",
+    "@scure/bip32": "^2.5.0",
+    "@scure/bip39": "^2.5.0",
+    "@scure/btc-signer": "^2.5.0",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@solana/web3.js": "^3.2.1",
+    "bitcoinjs-lib": "^7.0.5",
+    "ecpair": "^3.0.2",
+    "esbuild": "^0.28.2",
+    "ethers": "^6.17.0",
+    "litesvm": "^1.6.4",
+    "tiny-secp256k1": "^2.2.5"
+  },
+  "type": "module"
+}
