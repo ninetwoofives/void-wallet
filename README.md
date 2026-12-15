@@ -1,4 +1,4 @@
-# Void Wallet (v0.6.2)
+# Void Wallet (v0.6.3)
 
 A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
 
@@ -44,6 +44,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Auto-seal | SET → auto-seal: keep $50 / $200 / $1k of SOL outside (0.5 / 2 / 10 SOL on testnet). Home shows "seal it" when you're over; one hold moves the rest in |
 | Receive into the vault | RECV has a VAULT tab with the vault's address and QR code |
 | Trade | TRADE tab: top, trending and most-traded Solana tokens, search by name, ticker or address, price with 5m/1h/6h/24h moves, market cap, liquidity, volume, holders and plain safety notes (verified, fixed supply, can't be frozen, liquidity, holder concentration). BUY and SELL open a Jupiter swap. Data from Jupiter's token API; token icons aren't loaded so no third-party image host sees you |
+| Motion | Warp starfield, screens that fly in with a scan line, numbers that decode, glitch hover on buttons, a charging hold button, and black-hole changes that cross-fade with a shockwave. The vault door wears the black hole: spinning accretion ring and sparks around the door, a vortex with orbiting coins inside. SET → animations turns it off; the system's reduce-motion setting is respected |
 | Auto-lock | 5, 15 or 60 minutes. The unlocked key lives in `chrome.storage.session` and is gone when the browser closes |
 
 ## Limits
@@ -66,6 +67,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - the vault's one-time signer matches the solana-winternitz 0.3.0 crate byte for byte
   - the compiled vault program (`program/dist/void_vault.so`) in LiteSVM: create, instant SOL and token payouts, daily allowance reset, 24h requests, execute, cancel, recovery takeover, and forged, replayed, early and redirected actions refused
 - `npm run zip`: builds `dist/` and `void-wallet.zip`
+- `node preview/build.mjs`: builds `preview/dist/`, a web page that runs the real popup against pretend networks in the page (`preview/shim.js`; nothing leaves the page, the vault program is emulated without checking its one-time signatures)
 - `npm run e2e`: the full flow in Chromium on testnet and mainnet, including swaps, NFTs and a test website, against these nodes:
   - Solana sends go to LiteSVM and really execute.
   - The Ethereum mock checks signer, nonce and balances.

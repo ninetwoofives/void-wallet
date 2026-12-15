@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Void Wallet preview</title>
+<meta name="claude:search" content="A clickable preview of Void Wallet, a quantum-safe crypto wallet browser extension with a black hole mascot and a black and red hacker look. You can create a wallet, see balances, send, receive and lock coins in a bank-vault style quantum vault, all with pretend coins that never leave the page. It resembles a Phantom-style extension popup shown in a browser toolbar frame.">
+<style>
+:root{color-scheme:dark;--bg:#050505;--ink:#e6e6e6;--mut:#7a7a7a;--line:#1e1e1e;--red:#ff3344}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:13px/1.5 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;place-items:center;padding:20px 12px;overflow-x:clip}
+.wrap{display:grid;gap:14px;justify-items:center}
+.bar{width:min(380px,100%);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mark{font-weight:700;letter-spacing:.02em}.mark b{color:var(--red)}
+.tag{color:var(--mut);font-size:12px}
+.win{border:1px solid var(--line);background:#000;padding:10px;box-shadow:0 0 0 1px #000,0 30px 80px -20px rgba(255,51,68,.25)}
+.win .top{display:flex;gap:6px;align-items:center;padding:0 2px 8px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.win .top i{width:8px;height:8px;border-radius:50%;background:#222}.win .top i:first-child{background:var(--red)}
+.win .top span{margin-left:auto;color:var(--mut);font-size:11px}
+iframe{display:block;width:360px;height:600px;border:0;background:#000}
+@media(max-width:400px){.win{padding:0;border:0}.win .top{display:none}iframe{width:100vw;max-width:360px}}
+button{font:inherit;font-size:13px;color:var(--ink);background:transparent;border:1px solid var(--line);padding:10px 14px;min-height:44px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--red);outline:none}
+.note{width:min(380px,100%);color:var(--mut);font-size:13px;text-align:center}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<div class="wrap">
+  <div class="bar"><div class="mark">VOID <b>//</b> wallet</div><button id="reset" type="button">[ reset ]</button></div>
+  <div class="win"><div class="top"><i></i><i></i><i></i><span>preview · v0.6.3</span></div><iframe id="app" src="app.html" title="Void Wallet"></iframe></div>
+  <p class="note">pretend coins on pretend networks. nothing leaves this page, and a reset wipes it.</p>
+</div>
+<script>
+{
+  const f = document.getElementById('app');
+  document.getElementById('reset').addEventListener('click', () => { f.src = 'app.html?' + Date.now(); });
+}
+</script>
+</body>
+</html>
