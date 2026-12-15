@@ -3,3 +3,4 @@ dist/
 *.zip
 program/target/
 program/dist/*-keypair.json
+preview/dist/

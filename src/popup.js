@@ -15,7 +15,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.6.2';
+const VERSION = '0.6.3';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -90,8 +90,24 @@ async function lock() {
 // ---------- black hole ----------
 const INNER = '<div class="g"></div><div class="r"></div><div class="p"><div class="d"></div></div><div class="bm"></div><div class="j"></div><div class="h"></div><div class="p f"><div class="d"></div></div><div class="o"><div class="oi"><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="o o2"><div class="oi"><i></i><i></i><i></i><i></i></div></div><div class="w"><i></i><i></i><i></i></div><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="k"></div><div class="t"></div><div class="n"></div>';
 const bhDiv = (mode, size, id = '') => `<div ${id ? `id="${id}"` : ''} class="bh m-${mode}" aria-hidden="true" style="width:${size}px;height:${size}px">${INNER}</div>`;
-const hole = (mode, size) => `<button type="button" class="bh-tap" data-act="tapHole" aria-label="Black hole: tap for the next animation" title="tap: next animation">${bhDiv(mode, size, 'hole')}</button>`;
-function setHole(mode) { const h = $('#hole'); if (h) h.className = 'bh m-' + mode; }
+const hole = (mode, size) => `<button type="button" class="bh-tap" data-act="tapHole" aria-label="Black hole: tap for the next animation">${bhDiv(mode, size, 'hole')}</button>`;
+function setHole(mode) { const h = $('#hole'); if (h && h.className !== 'bh m-' + mode) morphHole(h, mode); }
+// the old look swells and fades while the new one spins in, with a shockwave
+function morphHole(h, mode, wave = false) {
+  const was = h.className; h.className = 'bh m-' + mode;
+  if (!motionOn() || !h.animate || !h.isConnected) return;
+  const box = h.parentElement; if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
+  const ghost = h.cloneNode(true); ghost.removeAttribute('id'); ghost.className = was;
+  Object.assign(ghost.style, { position: 'absolute', left: h.offsetLeft + 'px', top: h.offsetTop + 'px', margin: 0, pointerEvents: 'none' });
+  box.append(ghost);
+  ghost.animate([{ opacity: 1, transform: 'scale(1)', filter: 'blur(0)' }, { opacity: 0, transform: 'scale(1.22) rotate(18deg)', filter: 'blur(5px)' }], { duration: 560, easing: 'cubic-bezier(.3,0,.2,1)' }).finished.then(() => ghost.remove(), () => ghost.remove());
+  h.animate([{ opacity: 0, transform: 'scale(.78) rotate(-30deg)', filter: 'blur(5px)' }, { opacity: 1, transform: 'scale(1.05) rotate(4deg)', filter: 'blur(0)', offset: .65 }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: 680, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  if (!wave) return;
+  const w = document.createElement('div'); w.className = 'bh-wave';
+  Object.assign(w.style, { left: h.offsetLeft + 'px', top: h.offsetTop + 'px', width: h.offsetWidth + 'px', height: h.offsetHeight + 'px' });
+  box.append(w);
+  w.animate([{ opacity: .9, transform: 'scale(.35)' }, { opacity: 0, transform: 'scale(1.5)' }], { duration: 700, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.then(() => w.remove(), () => w.remove());
+}
 function holeMode() { const h = $('#hole'); return h ? h.className.replace(/.*m-(\w+).*/, '$1') : 'idle'; }
 
 let toastT = null;
@@ -105,6 +121,37 @@ function render(html, a = {}) {
   acts = a;
   $('#app').innerHTML = html;
   const f = $('[autofocus]'); if (f) f.focus();
+  motion();
+}
+
+// ---------- motion (same feel as VOID // skin): screen fly-in, scan line, number decode ----------
+let lastScreen = null;
+const NUMS = new Map(); // a number decodes only when it changes
+const GLYPHS = '01#$%&*<>/\\|=+?';
+const motionOn = () => document.body.classList.contains('anim');
+function setMotion() { document.body.classList.toggle('anim', settings?.anim !== false && !matchMedia('(prefers-reduced-motion: reduce)').matches); }
+function motion() {
+  if (!motionOn()) { lastScreen = screen; return; }
+  const scr = $('#app .scr');
+  if (scr && screen !== lastScreen) { scr.classList.add('enter'); setTimeout(() => scr.classList.remove('enter'), 900); }
+  lastScreen = screen;
+  document.querySelectorAll('#app .big, #app [data-dec]').forEach((el, i) => {
+    const key = screen + ':' + i, text = el.textContent;
+    if (NUMS.get(key) === text) return;
+    const first = !NUMS.has(key); NUMS.set(key, text);
+    if (!first || screen === 'home' || screen === 'qvault') decodeText(el);
+  });
+}
+function decodeText(el) {
+  const nodes = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) nodes.push([w.currentNode, w.currentNode.nodeValue]);
+  const t0 = performance.now(), D = 520;
+  const tick = (now) => {
+    const p = Math.min(1, (now - t0) / D);
+    for (const [n, s] of nodes) n.nodeValue = [...s].map((c, i) => (/[0-9A-Za-z.,$]/.test(c) && i / s.length > p ? GLYPHS[(Math.random() * GLYPHS.length) | 0] : c)).join('');
+    if (p < 1 && el.isConnected) requestAnimationFrame(tick); else for (const [n, s] of nodes) n.nodeValue = s;
+  };
+  requestAnimationFrame(tick);
 }
 const top = (back, label, size = 28) => `<div class="top"><button type="button" class="lnk" data-go="${back}" aria-label="Back">[ &lt; ]</button><span class="sm">${label}</span>${size ? hole('idle', size) : '<span style="width:28px"></span>'}</div>`;
 const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['nfts', 'NFTS'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
@@ -124,14 +171,15 @@ function holdStart(btn) {
   if (btn.disabled) return;
   const fill = btn.querySelector('.fill'); let p = 0;
   const before = holeMode(); setHole('tidal');
-  clearInterval(holdT);
+  clearInterval(holdT); btn.classList.add('holding');
   holdT = setInterval(() => {
     p += 5; fill.style.width = p + '%';
-    if (p >= 100) { clearInterval(holdT); holdT = null; fill.style.width = '0'; acts[btn.dataset.hold]?.(btn); }
+    if (p >= 100) { clearInterval(holdT); holdT = null; fill.style.width = '0'; btn.classList.remove('holding'); acts[btn.dataset.hold]?.(btn); }
   }, 60);
   btn.dataset.before = before;
 }
 function holdStop(btn) {
+  btn.classList.remove('holding');
   if (!holdT) return;
   clearInterval(holdT); holdT = null;
   btn.querySelector('.fill').style.width = '0';
@@ -577,6 +625,7 @@ const SCREENS = {
         ${item('swapcfg', 'swap settings')}
         ${item('pq', 'quantum identity')}
         ${item('rpc', 'own node')}
+        <div class="li"><span style="flex:1">animations</span><span class="seg" style="width:110px">${[[1, 'on'], [0, 'off']].map(([m, l]) => `<button type="button" data-act="anim" data-m="${m}" class="${(settings.anim !== false) === !!m ? 'on' : ''}">${l}</button>`).join('')}</span></div>
         ${item('lab', 'void lab · 20 animations')}
         ${item('why', 'why void?', 'data-arg="settings"')}
         <div class="li"><span style="flex:1">auto-lock</span><span class="seg" style="width:150px">${[5, 15, 60].map((m) => `<button type="button" data-act="lockMin" data-m="${m}" class="${settings.lockMin === m ? 'on' : ''}">${m}m</button>`).join('')}</span></div>
@@ -584,6 +633,7 @@ const SCREENS = {
       </div>
       <p class="xs mut" style="margin:12px 0 0">v${VERSION} · no account, no tracking</p>
     </div>${nav('settings')}`, {
+      async anim(b) { settings.anim = b.dataset.m === '1'; await local.set('settings', settings); setMotion(); lastScreen = null; go('settings'); },
       async lockMin(b) { settings.lockMin = +b.dataset.m; await local.set('settings', settings); lastTouch = 0; await touch(); go('settings'); },
       async limit(b) {
         const m = +b.dataset.m;
@@ -2240,7 +2290,7 @@ document.addEventListener('click', (ev) => {
   if (!a || a.disabled) return;
   if (a.dataset.act === 'tapHole') {
     const h = a.querySelector('.bh'), cur = MODES.indexOf(h.className.replace(/.*m-(\w+).*/, '$1'));
-    const next = MODES[(cur + 1) % MODES.length]; h.className = 'bh m-' + next; toast('// ' + next);
+    const next = MODES[(cur + 1) % MODES.length]; morphHole(h, next, true);
     return;
   }
   acts[a.dataset.act]?.(a);
@@ -2256,6 +2306,7 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
   [vault, meta, settings] = await Promise.all([local.get('vault'), local.get('meta'), local.get('settings')]);
   settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, slip: 50, jupKey: '', nftImages: false, nfts: { test: [], main: [] }, vaultProgram: { test: '', main: '' }, autoSeal: { test: '', main: '' }, ...(settings || {}) };
   settings.vaultProgram ||= { test: '', main: '' };
+  setMotion();
   // v0.2 kept one set of testnet nodes
   if (!settings.rpc || settings.rpc.sol) settings.rpc = { test: { ...DEFAULT_RPC('test'), ...(settings.rpc?.sol ? { sol: settings.rpc.sol, eth: settings.rpc.eth } : {}) }, main: DEFAULT_RPC('main') };
   if (meta && meta.v !== 2) meta = { ...freshMeta(), test: { ethIndex: meta.ethIndex || 0, book: meta.book || [], log: meta.log || [] } };

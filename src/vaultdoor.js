@@ -1,4 +1,4 @@
-// The vault door: brushed steel, riveted wall, hinge plate, ship's-wheel
+// The vault door, dressed as the black hole: riveted wall, hinge plate, ship's-wheel
 // handle, three locking bars in clamps, a dial and a pull handle. Drawn as
 // SVG; the wall (with clamps), the vault's inside and the door are separate
 // layers so the door can swing on its hinge and the bars can slide out of the
@@ -16,22 +16,23 @@ function wall() {
     ...[70, 150, 230, 310].map((x) => dots(x - 12, 13, 6, 0, 5)),
     dots(22, 70, 0, 10, 4), dots(22, 200, 0, 10, 5), dots(378, 70, 0, 10, 4), dots(378, 200, 0, 10, 5),
   ].join('');
-  // clamps the bars throw into: left, upper right, lower right
-  const clamp = (deg, d = R + 4) => { const [x, y] = polar(d, deg); return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg})"><rect x="-6" y="-15" width="26" height="30" rx="3" fill="${C.panel}" stroke="${C.mut}" stroke-width="1"/><rect x="-10" y="-4.5" width="22" height="9" fill="${C.bg}" stroke="${C.dim}" stroke-width=".8"/>${dots(13, -9, 0, 18, 2, 1.2, C.mut)}</g>`; };
   return `<svg viewBox="0 0 400 300" class="wl" aria-hidden="true">
     <rect width="400" height="300" fill="${C.bg}"/>${seams}${rivets}
     <circle cx="${CX}" cy="${CY}" r="${R + 6}" fill="${C.bg}" stroke="${C.line}" stroke-width="1"/>
-    ${clamp(180, R + 70)}${clamp(-50)}${clamp(50)}
   </svg>`;
+}
+// the clamps sit on the wall's face, in front of the glow
+function clamps() {
+  const clamp = (deg, d = R + 4) => { const [x, y] = polar(d, deg); return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg})"><rect x="-6" y="-15" width="26" height="30" rx="3" fill="${C.panel}" stroke="${C.mut}" stroke-width="1"/><rect x="-10" y="-4.5" width="22" height="9" fill="${C.bg}" stroke="${C.dim}" stroke-width=".8"/>${dots(13, -9, 0, 18, 2, 1.2, C.mut)}</g>`; };
+  return `<svg viewBox="0 0 400 300" aria-hidden="true">${clamp(180, R + 70)}${clamp(-50)}${clamp(50)}</svg>`;
 }
 
 function inside() {
-  const bars = [0, 1, 2, 3, 4].map((i) => `<rect x="${CX - 46 + (i % 2) * 6}" y="${CY + 30 - i * 15}" width="${86 - (i % 2) * 12}" height="10" class="gb"/>`).join('');
+  // what the vault holds: coins circling the hole
+  const coins = [[48, 20], [60, 95], [72, 170], [54, 245], [84, 300]].map(([r, a]) => { const [x, y] = polar(r, a); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3.6 - r / 60).toFixed(2)}" class="gb"/>`; }).join('');
   return `<svg viewBox="0 0 400 300" class="ins" aria-hidden="true">
-    <circle cx="${CX}" cy="${CY}" r="${R + 2}" fill="${C.bg}"/>
-    <circle cx="${CX}" cy="${CY}" r="${R - 4}" fill="none" stroke="${C.dim}" stroke-width="1"/>
-    <circle cx="${CX}" cy="${CY}" r="${R - 12}" fill="none" stroke="${C.line}" stroke-width="1"/>
-    <g class="stack">${bars}</g></svg>`;
+    <circle cx="${CX}" cy="${CY}" r="${R - 3}" fill="none" stroke="#2a0006" stroke-width="5"/>
+    <g class="stack"><g class="orbit">${coins}</g></g></svg>`;
 }
 
 function doorLayer() {
@@ -45,7 +46,8 @@ function doorLayer() {
     <path d="${plate}" fill="${C.panel}" stroke="${C.mut}" stroke-width="1.2"/>
     ${barrel(66, 36, 32)}${barrel(66, 232, 32)}
     ${dots(96, 54, 0, 8, 3, 1.3, C.mut)}${dots(104, 54, 0, 8, 3, 1.3, C.mut)}${dots(96, 230, 0, 8, 3, 1.3, C.mut)}${dots(104, 230, 0, 8, 3, 1.3, C.mut)}
-    <circle cx="${CX}" cy="${CY}" r="${R}" fill="${C.face}" stroke="${C.txt}" stroke-width="1.5"/>
+    <circle cx="${CX}" cy="${CY}" r="${R}" fill="${C.face}" stroke="#ff5c6b" stroke-width="1.6" class="edge"/>
+    <circle cx="${CX}" cy="${CY}" r="${R - 20}" fill="none" stroke="rgba(255,51,68,.18)" stroke-width="1"/>
     ${ticks}
     <rect x="152" y="66" width="120" height="168" rx="10" fill="none" stroke="${C.line}" stroke-width="1.2"/>
     ${barrel(CX - 9, CY - R - 4, 36)}${barrel(CX - 9, CY + R - 32, 36)}
@@ -54,7 +56,7 @@ function doorLayer() {
       <circle cx="${CX}" cy="${CY}" r="44" fill="${C.face}" stroke="${C.dim}" stroke-width="1"/>
       ${spokes}
       <circle cx="${CX}" cy="${CY}" r="30" fill="${C.bg}" stroke="${C.txt}" stroke-width="2.5"/>
-      <circle cx="${CX}" cy="${CY}" r="21" fill="none" stroke="${C.red}" stroke-width="1"/>${inner}
+      <circle cx="${CX}" cy="${CY}" r="21" fill="none" stroke="#ff5c6b" stroke-width="1.4" class="hub"/>${inner}
       <circle cx="${CX}" cy="${CY}" r="6" fill="${C.bg}" stroke="${C.txt}" stroke-width="1.5"/>
     </g>
     <g class="dial"><circle cx="318" cy="${CY}" r="12" fill="${C.bg}" stroke="${C.mut}" stroke-width="1.2"/><circle cx="318" cy="${CY}" r="3" fill="${C.mut}"/>
@@ -68,12 +70,16 @@ function doorLayer() {
 const DEFS = '';
 const slab = (z, shade) => `<svg viewBox="0 0 400 300" class="slab" style="transform:translateZ(${z}px)" aria-hidden="true"><circle cx="${CX}" cy="${CY}" r="${R - 1}" fill="${shade}"/><path d="M70 42h66a12 12 0 0 1 12 12v24h-22a8 8 0 0 0-8 8v128a8 8 0 0 0 8 8h22v24a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V54a12 12 0 0 1 12-12z" fill="${shade}"/></svg>`;
 const SLABS = [[-3, '#2a2a2a'], [-6, '#1e1e1e'], [-9, '#161616'], [-12, '#101010'], [-15, '#0a0a0a']].map(([z, c]) => slab(z, c)).join('');
-const parts = { wall: wall(), inside: inside(), door: doorLayer() };
+// the black hole look: glow, spinning accretion ring and orbiting sparks around
+// the door; inside, a vortex the coins fall into
+const HALO = `<div class="vh" aria-hidden="true"><i class="g"></i><i class="ring"></i><i class="orb">${'<b></b>'.repeat(6)}</i><i class="orb o2">${'<b></b>'.repeat(4)}</i></div>`;
+const VORTEX = `<div class="vx" aria-hidden="true"><i class="disk"></i><i class="disk d2"></i><i class="core"></i></div>`;
+const parts = { clamps: clamps(), wall: wall(), inside: inside(), door: doorLayer() };
 
 /** The whole door; `state` is one of sealed open empty alert none (motion is played separately). */
 export function vaultDoor(state, label = '', width = 312) {
   return `<button type="button" class="vd s-${state}" id="vd" data-act="tapDoor" style="--w:${width}px" aria-label="vault door: ${state}">
-    <div class="vl">${parts.wall}</div><div class="vl">${parts.inside}</div><div class="vl vdoor">${SLABS}${parts.door}</div>
+    <div class="vl">${parts.wall}</div>${HALO}${VORTEX}<div class="vl">${parts.inside}</div><div class="vl">${parts.clamps}</div><div class="vl vdoor">${SLABS}${parts.door}</div>
     <div class="lb" id="vdl">${label.replace(/[<>&]/g, '')}</div></button>`;
 }
 
@@ -146,9 +152,9 @@ export async function playDoor(root, state) {
 export async function playStack(root, dir) {
   const s = root?.querySelector('.stack'); if (!s || reduce()) { root?.classList.toggle('nostack', false); return; }
   root.classList.remove('nostack');
-  const bars = [...s.querySelectorAll('.gb')];
-  if (dir === 'in') await all(bars.map((b, i) => run(b, [{ transform: 'translateY(-40px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 420, delay: i * 110, easing: 'cubic-bezier(.3,1.3,.5,1)' })));
-  else await run(bars[bars.length - 1], [{ transform: 'translate(0,0)', opacity: 1 }, { transform: 'translate(-80px,10px)', opacity: 0 }], { duration: 700, easing: 'ease-in' });
+  const coins = [...s.querySelectorAll('.gb')];
+  if (dir === 'in') await all(coins.map((c, i) => run(c, [{ transform: 'translate(0,-70px) scale(2.2)', opacity: 0 }, { transform: 'translate(10px,-30px) scale(1.5)', opacity: 1, offset: .45 }, { transform: 'none', opacity: 1 }], { duration: 700, delay: i * 120, easing: 'cubic-bezier(.3,.6,.4,1)' })));
+  else await run(coins[coins.length - 1], [{ transform: 'none', opacity: 1 }, { transform: 'translate(-30px,-10px) scale(1.6)', opacity: 1, offset: .4 }, { transform: 'translate(-120px,-20px) scale(2.4)', opacity: 0 }], { duration: 800, easing: 'cubic-bezier(.5,0,.8,.4)' });
 }
 
 /** Working: someone is dialling the combination (signing, checking). */
