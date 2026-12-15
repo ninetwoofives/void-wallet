@@ -38,6 +38,5 @@ export const KNOWN_ERC20 = {
     { addr: '0x6b175474e89094c44da98b954eedeac495271d0f', sym: 'DAI', decimals: 18, cg: 'dai' },
   ],
 };
-export const PRICE_URL = (ids) => `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(',')}&vs_currencies=usd`;
 // per-send USD caps on mainnet; 0 = off
 export const LIMITS = [100, 500, 2000, 10000, 0];

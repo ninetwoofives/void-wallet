@@ -20,6 +20,7 @@ import * as Bt from '../src/btc.js';
 import * as NFT from '../src/nft.js';
 import * as SW from '../src/swap.js';
 import * as QV from '../src/vault.js';
+import * as PY from '../src/pyth.js';
 import { verifyMessage, verifyTypedData } from 'ethers';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { concatBytes } from '@noble/hashes/utils.js';
@@ -44,9 +45,18 @@ function packTok(mint, owner, amount) { const d = new Uint8Array(165), v = new D
 const tokAmount = (net, addr) => { const a = svm[net].getAccount(addr); return a.exists ? new DataView(a.data.buffer, a.data.byteOffset).getBigUint64(64, true) : null; };
 for (const net of ['test', 'main']) svm[net].setAccount({ address: USDC[net], data: packMint(6), executable: false, lamports: lamports(10_000_000n), programAddress: S.PROGRAM.token, space: 82n });
 
+const PYTH_USD = { solana: 100, ethereum: 3000, bitcoin: 90000, 'usd-coin': 1, tether: 1, dai: 1, 'jupiter-exchange-solana': 0.5 }; // bonk: no fresh feed, as on mainnet
+function pythData(feedHex, usd) {
+  const d = new Uint8Array(134), v = new DataView(d.buffer), price = BigInt(Math.round(usd * 1e8)), now = BigInt(Math.floor(Date.now() / 1000));
+  d[40] = 1; // verification level: Full
+  d.set(Buffer.from(feedHex, 'hex'), 41);
+  v.setBigInt64(73, price, true); v.setBigUint64(81, price / 1000n, true); v.setInt32(89, -8, true); v.setBigInt64(93, now, true); v.setBigInt64(101, now - 1n, true);
+  return d;
+}
 function solHandler(net) {
   const vm = svm[net];
   return ({ method, params }) => {
+    if (net === 'main' && method === 'getMultipleAccounts') for (const [k, usd] of Object.entries(PYTH_USD)) vm.setAccount({ address: PY.ACCOUNTS[k], data: pythData(PY.FEEDS[k], usd), executable: false, lamports: lamports(2_000_000n), programAddress: PY.RECEIVER, space: 134n });
     switch (method) {
       case 'getGenesisHash': return GEN[net];
       case 'getBalance': return { context: { slot: 1 }, value: Number(vm.getBalance(params[0]) ?? 0n) };
@@ -234,7 +244,8 @@ await ctx.route('https://ethereum-sepolia-rpc.publicnode.com/**', rpcRoute(ethHa
 await ctx.route('https://ethereum-rpc.publicnode.com/**', rpcRoute(ethHandler('main')));
 await ctx.route('https://mempool.space/signet/api/**', (r) => btcRoute('test', r));
 await ctx.route(/^https:\/\/mempool\.space\/api\//, (r) => btcRoute('main', r));
-await ctx.route('https://api.coingecko.com/**', (r) => r.fulfill({ json: { solana: { usd: 100 }, ethereum: { usd: 3000 }, bitcoin: { usd: 90000 }, 'usd-coin': { usd: 1 }, tether: { usd: 1 }, dai: { usd: 1 }, bonk: { usd: 0.00002 }, 'jupiter-exchange-solana': { usd: 0.5 } } }));
+// prices: Pyth feed accounts on the mainnet LiteSVM (written fresh on every read), Jupiter for the rest
+await ctx.route('https://lite-api.jup.ag/price/v3**', (r) => r.fulfill({ json: Object.fromEntries(new URL(r.request().url()).searchParams.get('ids').split(',').map((m) => [m, { usdPrice: 0.00002 }])) }));
 
 // Jupiter (mainnet): SOL -> USDC from a pool that pre-signs its side. The "jupiter" program is the memo program copied to Jupiter's address.
 const pool = C.randomBytes(32), POOL = S.solAddress(pool);
@@ -423,6 +434,12 @@ await click('text=[ HOME ]');
   if (read().seq !== 1n || !QV.controls(read(), master)) fail('key did not rotate');
   step('vault: 0.2 SOL out at once (within today\'s 1 SOL), signed by one-time key #0, key #1 took over');
 
+  await click('[data-go="qvOut"]'); await click('[data-act="pick"][data-id="spl:' + USDC.test + '"]'); await page.fill('#to', bob); await page.fill('#amt', '0.5'); await page.dispatchEvent('#amt', 'input');
+  await hold('[data-hold="open"]');
+  await page.waitForSelector('text=KEY #2 UNUSED', { timeout: 30000 }); await page.waitForTimeout(400);
+  if (tokOf(S.ataOf(bob, USDC.test)) !== 500_000n || read().pending.length) fail('instant USDC payout: ' + tokOf(S.ataOf(bob, USDC.test)));
+  step('vault: 0.5 USDC out at once: key #1 signed the payout, then it was released with TransferChecked');
+
   await click('[data-go="qvOut"]'); await click('[data-act="pick"][data-id="spl:' + USDC.test + '"]'); await page.fill('#to', bob); await page.fill('#amt', '2'); await page.dispatchEvent('#amt', 'input');
   await page.waitForSelector('text=waits 24h'); await shot('vault-request');
   await hold('[data-hold="open"]');
@@ -430,13 +447,13 @@ await click('text=[ HOME ]');
   let p = read();
   if (p.pending.length !== 1 || p.pending[0].amount !== 2_000_000n || p.pending[0].dest !== S.ataOf(bob, USDC.test) || p.pending[0].ready < Date.now() / 1000 + 86000) fail('USDC request not time-locked');
   await click('[data-act="cancel"]'); await page.waitForFunction(() => !document.body.innerText.includes('WAITING'), null, { timeout: 30000 });
-  if (read().pending.length || read().seq !== 3n) fail('cancel failed');
-  step('vault: 2 USDC (over the 1/day instant) became a 24h request; cancelled with key #2');
+  if (read().pending.length || read().seq !== 4n) fail('cancel failed');
+  step('vault: 2 USDC (over the 1/day instant) became a 24h request; cancelled with key #3');
 
   await click('[data-go="qvOut"]'); await click('[data-act="pick"][data-id="spl:' + USDC.test + '"]'); await page.fill('#to', bob); await page.fill('#amt', '3'); await hold('[data-hold="open"]');
   await page.waitForSelector('text=WAITING', { timeout: 30000 });
   await click('[data-go="qvRecover"]'); await page.fill('#rc', code); await shot('vault-recover'); await click('[data-act="go0"]');
-  await page.waitForSelector('text=KEY #4 UNUSED', { timeout: 30000 });
+  await page.waitForSelector('text=KEY #5 UNUSED', { timeout: 30000 });
   if (read().pending.length || read().rseq !== 1n) fail('recovery cancel failed');
   step('vault: recovery code cancelled a waiting request (as it would a thief\'s)');
 
@@ -444,7 +461,7 @@ await click('text=[ HOME ]');
   await click('[data-go="settings"]'); await click('nav [data-go="home"]'); await page.waitForSelector('text=[ seal it ]', { timeout: 20000 }); await shot('autoseal-home');
   const before = lam(VA);
   await click('text=[ seal it ]'); await page.waitForSelector('text=AUTO-SEAL'); await shot('autoseal-in'); await hold('[data-hold="seal"]');
-  await page.waitForSelector('text=KEY #4 UNUSED', { timeout: 30000 });
+  await page.waitForSelector('text=KEY #5 UNUSED', { timeout: 30000 });
   const solLeft = lam(me.sol);
   if (lam(VA) <= before || solLeft > 520_000_000n + 20_000_000n || solLeft < 500_000_000n) fail(`auto-seal kept ${solLeft} outside`);
   await click('nav [data-go="settings"]'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v=""]'); await click('[data-go="settings"]');

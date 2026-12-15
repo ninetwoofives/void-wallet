@@ -1,4 +1,4 @@
-# Void Wallet (v0.6.0)
+# Void Wallet (v0.6.1)
 
 A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
 
@@ -50,9 +50,9 @@ The wallet checks the genesis hash or chain id before it uses that node.
 - **Not audited.** Treat mainnet as a beta.
 - No chain accepts post-quantum signatures for normal accounts yet. The PQ keys and proof are ready for when one does.
 - A Solana address *is* its public key, so the shield can't hide it. Use the quantum vault for SOL you hold.
-- The vault program is unaudited and must be deployed once per network (devnet first). Whoever holds its upgrade key could replace it, so make it final only after an audit. Vault actions need the regular SOL account to pay a tiny fee, so 0.01 SOL stays outside. Token-2022 tokens with transfer fees or hooks can't pay out of the vault. Losing both the phrase and the recovery code loses the vault.
+- The vault program is unaudited and must be deployed once per network (devnet first). Whoever holds its upgrade key could replace it, so make it final only after an audit. Vault actions need the regular SOL account to pay a tiny fee, so 0.01 SOL stays outside. Tokens leave the vault in two transactions (sign, then release with TransferChecked), so Token-2022 tokens with transfer fees work; tokens with transfer hooks don't yet. Losing both the phrase and the recovery code loses the vault.
 - Ethereum moves leave a few cents of ETH behind on the old key, because gas has to be reserved at the worst-case price.
-- SOL/ETH/BTC prices come from CoinGecko; Solana token prices in TRADE come from Jupiter. If there's no price, a mainnet send is blocked rather than sent unchecked.
+- Prices (mainnet) come from Pyth's price feed accounts on Solana, read through your own Solana node, so no price company sees you. Solana tokens without a fresh Pyth feed (BONK, for one) fall back to Jupiter's price API. DAI has no fresh Pyth feed on Solana, so it stays unpriced and, while the send limit is on, DAI sends are blocked. If there's no price, a mainnet send is blocked rather than sent unchecked.
 - Swaps use outside services (Jupiter, KyberSwap) to find routes; they see your address and the swap. Jupiter's keyless host is free but rate-limited; a free key from developers.jup.ag goes in SET → swap settings.
 - No cross-chain swaps on purpose: they need bridges, the most-hacked part of crypto (the swap screen explains this to users).
 - Not built yet: Bitcoin connections to websites, ERC-1155 NFTs, sending programmable or compressed Solana NFTs.
