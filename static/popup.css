@@ -156,3 +156,7 @@ pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;backgro
 .vnum{font-size:10px;letter-spacing:2px;color:var(--mut);text-align:center}
 .vbal{font-size:26px;font-weight:500;text-align:center;letter-spacing:1px;margin-top:4px}
 .step{display:flex;gap:8px;font-size:10px;color:var(--mut);margin-top:3px}.step.on{color:var(--txt)}.step.ok b{color:var(--txt)}.step b{width:20px;flex:none;color:var(--red);font-weight:400}
+/* v0.6: market */
+.chg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.chg div{border:1px solid var(--line);padding:6px 0;text-align:center;display:flex;flex-direction:column;gap:2px}
+.chg b{font-weight:500;font-size:12.5px}

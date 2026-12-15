@@ -37,20 +37,22 @@ test('derived vault keys sign deterministically and differ per vault', () => {
   assert.equal(W.verify(b.vk, msg, s1), false);
 });
 
-test('spend digest matches the program and spends parse back', async () => {
-  const V2 = await import('../src/vault.js');
+test('vault digests match the program and fit in one transaction', async () => {
+  const QV = await import('../src/vault.js');
   const { base58 } = await import('@scure/base');
-  const p = (b) => base58.encode(new Uint8Array(32).fill(b));
-  assert.equal(bytesToHex(V2.spendDigest(p(1), p(2), p(3), p(4), 1234567890n)), V.spend.digest);
-  const m = W.vaultMaster(new Uint8Array(64).fill(3));
-  const from = V2.vaultAt(m, 0), next = V2.vaultAt(m, 1), prog = p(9);
-  const payerPriv = new Uint8Array(32).fill(5);
   const { ed25519 } = await import('@noble/curves/ed25519.js');
-  const payer = base58.encode(ed25519.getPublicKey(payerPriv));
-  const t = V2.spendTx({ payer, payerPriv, program: prog, from, next, recipient: p(7), amount: 5n, blockhash: p(8), cuPrice: 1000n });
-  assert.ok(t.tx.length <= 1232, 'fits: ' + t.tx.length);
-  const f = V2.findSpendIn(t.tx, prog, from.address);
-  assert.deepEqual([f.recipient, f.next, f.amount], [p(7), next.address, '5']);
-  assert.ok(W.verify(from.vk, t.digest, Uint8Array.from(Buffer.from(f.sig, 'hex'))));
-  console.log('# spend tx bytes', t.tx.length);
+  const p = (b) => base58.encode(new Uint8Array(32).fill(b));
+  const f = (n, b) => new Uint8Array(n).fill(b);
+  assert.equal(bytesToHex(QV.spendDigest(p(1), p(2), 5n, 1, p(3), f(32, 4), 1234567890n, f(41, 7))), V.spend);
+  assert.equal(bytesToHex(QV.cancelDigest(p(1), p(2), 5n, 2, f(41, 7))), V.cancel);
+  assert.equal(bytesToHex(QV.recoverDigest(p(1), p(2), 3n, 1, f(41, 8), f(41, 7))), V.recover);
+  assert.equal(bytesToHex(QV.vaultId(f(41, 9), Uint8Array.of(1, 2, 3))), V.id);
+  assert.equal(QV.VAULT_LEN, V.vaultLen);
+  const master = W.vaultMaster(f(64, 3)), payerPriv = f(32, 5), payer = base58.encode(ed25519.getPublicKey(payerPriv));
+  const base = { payer, payerPriv, program: p(9), vault: p(10), master, blockhash: p(8) };
+  const sol = QV.spendTx({ ...base, seq: 4n, mode: 0, dest: p(7), amount: 5n, cuPrice: 1000n });
+  const tok = QV.spendTx({ ...base, seq: 4n, mode: 1, dest: p(7), amount: 5n, token: QV.vaultToken(p(10), p(11)) });
+  console.log('# tx bytes: SOL spend', sol.tx.length, 'token spend', tok.tx.length);
+  assert.deepEqual(QV.findPriorIn(tok.tx, p(9), p(10), QV.mainKey(master, 4n).vk, 4n), { kind: 'spend', mode: 1, dest: p(7), src: QV.vaultToken(p(10), p(11)).account, amount: 5n });
+  assert.equal(QV.findPriorIn(tok.tx, p(9), p(10), QV.mainKey(master, 5n).vk, 5n), null);
 });

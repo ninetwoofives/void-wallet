@@ -1,9 +1,9 @@
 [package]
 name = "void-vault"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
-description = "Void Wallet quantum-safe SOL vault: one-time DKKW25 Winternitz keys, one vault per spend"
+description = "Void Wallet quantum-safe vault: SOL and SPL tokens behind rotating one-time DKKW25 Winternitz keys, time-locked large withdrawals, recovery key"
 publish = false
 
 [lib]
@@ -14,10 +14,13 @@ solana-winternitz = "=0.3.0"
 solana-account-info = "3.1.1"
 solana-program-entrypoint = "3.1.1"
 solana-program-error = "3.0.1"
-solana-pubkey = "4.2.1"
+solana-pubkey = { version = "4.2.1", features = ["curve25519"] }
 solana-keccak-hasher = { version = "3", features = ["sha3"] }
 solana-rent = "3"
 solana-sysvar = "3"
+solana-clock = "3"
+solana-cpi = "3"
+solana-instruction = "3"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))', 'cfg(feature, values("custom-heap", "custom-panic"))'] }

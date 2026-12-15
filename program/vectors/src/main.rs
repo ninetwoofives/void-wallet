@@ -30,6 +30,9 @@ fn main() {
             hex(&secrets), hex(&parameter), hex(&digest), k, hex(vk.as_ref()), hex(sig.as_ref())));
     }
     let p = |b: u8| Pubkey::new_from_array([b; 32]);
-    let d = void_vault::spend_digest(&p(1), &p(2), &p(3), &p(4), 1_234_567_890);
-    println!("{{\"cases\":[{}],\"spend\":{{\"digest\":\"{}\",\"amount\":1234567890}}}}", out.join(","), hex(&d));
+    let next = [7u8; 41];
+    let d = void_vault::spend_digest(&p(1), &p(2), 5, 1, &p(3), &[4u8; 32], 1_234_567_890, &next);
+    let c = void_vault::cancel_digest(&p(1), &p(2), 5, 2, &next);
+    let r = void_vault::recover_digest(&p(1), &p(2), 3, 1, &[8u8; 41], &next);
+    println!("{{\"cases\":[{}],\"spend\":\"{}\",\"cancel\":\"{}\",\"recover\":\"{}\",\"id\":\"{}\",\"vaultLen\":{}}}", out.join(","), hex(&d), hex(&c), hex(&r), hex(&void_vault::vault_id(&[9u8; 41], &[1, 2, 3])), void_vault::VAULT_LEN);
 }

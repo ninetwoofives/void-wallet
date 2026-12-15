@@ -1,61 +1,124 @@
-//! Void vault: SOL held behind a one-time, hash-based (post-quantum) key.
+//! Void vault v2: SOL and SPL tokens behind rotating one-time hash-based keys.
 //!
-//! A vault is an account owned by this program holding a 41-byte DKKW25
-//! target-sum Winternitz verifying key. Spending it reveals one signature
-//! over (vault, recipient, next vault, amount): the program pays `amount`
-//! to the recipient, moves everything else to `next` (a fresh vault the
-//! wallet opened beforehand) and leaves a tombstone that remembers `next`.
-//! The key is never asked to sign again. Lamports that land on a tombstone
-//! later can be forwarded to `next` by anyone, so nothing gets stranded.
+//! One vault per wallet, at a fixed PDA: ["vault", keccak(first key ‖ settings)]. The vault
+//! holds SOL itself and tokens in token accounts it owns. Every action is
+//! authorised by ONE signature from the current one-time key (DKKW25
+//! target-sum Winternitz, solana-winternitz 0.3.0), and the signed message
+//! names the next key, which replaces it. No key ever signs twice.
 //!
-//! Layout (74 bytes): state (0 empty, 1 active, 2 spent) | key 41 | next 32.
+//! Time lock: each asset may have a daily amount that can leave at once
+//! ("instant"). Anything else is a request that waits `delay` seconds and can
+//! be cancelled meanwhile. Limits, delay and the recovery key are fixed at
+//! creation, so a thief can't loosen them.
+//!
+//! Recovery key: a second one-time key chain from a separate recovery code
+//! that the wallet doesn't store. It can cancel every request and hand the
+//! vault to a new main key, so a stolen phrase can be locked out in time.
 
 use solana_account_info::AccountInfo;
+use solana_clock::Clock;
+use solana_cpi::invoke_signed;
+use solana_instruction::{AccountMeta, Instruction};
 use solana_program_entrypoint::entrypoint;
 use solana_program_error::{ProgramError, ProgramResult};
 use solana_pubkey::Pubkey;
 use solana_rent::Rent;
 use solana_sysvar::Sysvar;
-use solana_winternitz::{PUBLIC_KEY_LEN, SIGNATURE_LEN, Signature, VerifyingKey};
+use solana_winternitz::{PUBLIC_KEY_LEN as VK, SIGNATURE_LEN as SIG, Signature, VerifyingKey};
 
 entrypoint!(process_instruction);
 
-pub const VAULT_LEN: usize = 1 + PUBLIC_KEY_LEN + 32;
-pub const DOMAIN: &[u8] = b"void-vault/v1/spend";
-const EMPTY: u8 = 0;
-const ACTIVE: u8 = 1;
-const SPENT: u8 = 2;
+pub const DOMAIN_SPEND: &[u8] = b"void-vault/v2/spend";
+pub const DOMAIN_CANCEL: &[u8] = b"void-vault/v2/cancel";
+pub const DOMAIN_RECOVER: &[u8] = b"void-vault/v2/recover";
+pub const MAX_LIMITS: usize = 4;
+pub const MAX_PENDING: usize = 3;
+pub const DAY: i64 = 86_400;
+pub const MAX_DELAY: i64 = 30 * DAY;
 
-/// Custom errors, stable for the wallet: 1 bad signature, 2 already spent,
-/// 3 next vault not active, 4 amount too large, 5 not spent, 6 wrong next.
-fn err(code: u32) -> ProgramError {
-    ProgramError::Custom(code)
+const TOKEN: Pubkey = Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const TOKEN_2022: Pubkey = Pubkey::from_str_const("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+const SYSTEM: Pubkey = Pubkey::from_str_const("11111111111111111111111111111111");
+
+// ---------- layout ----------
+pub mod off {
+    pub const VERSION: usize = 0;
+    pub const BUMP: usize = 1;
+    pub const ID: usize = 2; //   32
+    pub const VK: usize = 34; //  41
+    pub const SEQ: usize = 75; // 8
+    pub const HAS_REC: usize = 83;
+    pub const RVK: usize = 84; // 41
+    pub const RSEQ: usize = 125; // 8
+    pub const DELAY: usize = 133; // 8
+    pub const NLIM: usize = 141;
+    pub const LIMITS: usize = 142; // 4 × 56: mint 32, daily 8, spent 8, window 8
+    pub const LIMIT_LEN: usize = 56;
+    pub const PENDING: usize = LIMITS + 4 * LIMIT_LEN; // 366; 3 × 82: active 1, kind 1, dest 32, src 32, amount 8, ready 8
+    pub const PENDING_LEN: usize = 82;
+    pub const LEN: usize = PENDING + 3 * PENDING_LEN; // 612
+}
+pub const VAULT_LEN: usize = off::LEN;
+
+/// Custom errors, stable for the wallet.
+pub mod code {
+    pub const BAD_SIGNATURE: u32 = 1;
+    pub const TOO_MUCH: u32 = 4;
+    pub const BAD_ADDRESS: u32 = 5;
+    pub const OVER_INSTANT: u32 = 7;
+    pub const NO_SLOT: u32 = 8;
+    pub const NOT_READY: u32 = 9;
+    pub const WRONG_DEST: u32 = 10;
+    pub const NO_RECOVERY: u32 = 11;
+    pub const BAD_TOKEN_ACCOUNT: u32 = 12;
+    pub const EMPTY_SLOT: u32 = 13;
+    pub const BAD_SETTINGS: u32 = 14;
+}
+fn err(c: u32) -> ProgramError {
+    ProgramError::Custom(c)
 }
 
-/// The 32-byte digest the one-time key signs.
-pub fn spend_digest(
-    program: &Pubkey,
-    vault: &Pubkey,
-    recipient: &Pubkey,
-    next: &Pubkey,
-    amount: u64,
-) -> [u8; 32] {
-    solana_keccak_hasher::hashv(&[
-        DOMAIN,
-        program.as_ref(),
-        vault.as_ref(),
-        recipient.as_ref(),
-        next.as_ref(),
-        &amount.to_le_bytes(),
-    ])
-    .to_bytes()
+fn keccak(parts: &[&[u8]]) -> [u8; 32] {
+    solana_keccak_hasher::hashv(parts).to_bytes()
+}
+fn u64_at(d: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(d[o..o + 8].try_into().unwrap())
+}
+fn i64_at(d: &[u8], o: usize) -> i64 {
+    i64::from_le_bytes(d[o..o + 8].try_into().unwrap())
+}
+fn put(d: &mut [u8], o: usize, b: &[u8]) {
+    d[o..o + b.len()].copy_from_slice(b)
 }
 
-fn check_vault(id: &Pubkey, a: &AccountInfo) -> ProgramResult {
-    if a.owner != id {
+/// Digest the main key signs to move `amount` from `src` (zeros = SOL) to `dest`.
+#[allow(clippy::too_many_arguments)]
+pub fn spend_digest(program: &Pubkey, vault: &Pubkey, seq: u64, mode: u8, dest: &Pubkey, src: &[u8; 32], amount: u64, next: &[u8]) -> [u8; 32] {
+    keccak(&[DOMAIN_SPEND, program.as_ref(), vault.as_ref(), &seq.to_le_bytes(), &[mode], dest.as_ref(), src, &amount.to_le_bytes(), next])
+}
+pub fn cancel_digest(program: &Pubkey, vault: &Pubkey, seq: u64, slot: u8, next: &[u8]) -> [u8; 32] {
+    keccak(&[DOMAIN_CANCEL, program.as_ref(), vault.as_ref(), &seq.to_le_bytes(), &[slot], next])
+}
+pub fn recover_digest(program: &Pubkey, vault: &Pubkey, rseq: u64, action: u8, new_vk: &[u8], next_rvk: &[u8]) -> [u8; 32] {
+    keccak(&[DOMAIN_RECOVER, program.as_ref(), vault.as_ref(), &rseq.to_le_bytes(), &[action], new_vk, next_rvk])
+}
+
+/// Vault id: keccak(first key ‖ settings), settings = create data after the bump.
+pub fn vault_id(vk: &[u8], settings: &[u8]) -> [u8; 32] {
+    keccak(&[b"void-vault/v2/id", vk, settings])
+}
+
+fn verify(vk: &[u8], digest: &[u8; 32], sig: &[u8]) -> ProgramResult {
+    let vk = VerifyingKey::ref_from_bytes(vk).map_err(|_| ProgramError::InvalidAccountData)?;
+    let sig = Signature::ref_from_bytes(sig).map_err(|_| ProgramError::InvalidInstructionData)?;
+    vk.verify(digest, sig).map_err(|_| err(code::BAD_SIGNATURE))
+}
+
+fn check_vault(id: &Pubkey, v: &AccountInfo) -> ProgramResult {
+    if v.owner != id {
         return Err(ProgramError::IncorrectProgramId);
     }
-    if !a.is_writable || a.data_len() != VAULT_LEN {
+    if !v.is_writable || v.data_len() != VAULT_LEN || v.try_borrow_data()?[off::VERSION] != 2 {
         return Err(ProgramError::InvalidAccountData);
     }
     Ok(())
@@ -64,97 +127,272 @@ fn check_vault(id: &Pubkey, a: &AccountInfo) -> ProgramResult {
 fn process_instruction(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let (&tag, data) = data.split_first().ok_or(ProgramError::InvalidInstructionData)?;
     match tag {
-        0 => init(id, accounts, data),
+        0 => create(id, accounts, data),
         1 => spend(id, accounts, data),
-        2 => forward(id, accounts),
+        2 => execute(id, accounts, data),
+        3 => cancel(id, accounts, data),
+        4 => recover(id, accounts, data),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
 
-// [0][key 41]; accounts: vault (signer, writable). The wallet allocates and
-// assigns the account to this program in the same transaction.
-fn init(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
-    let [vault, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
-    check_vault(id, vault)?;
-    if !vault.is_signer {
+// ---------- create ----------
+// [0][vk 41][bump][has_rec][rvk 41][delay i64][n][n × (mint 32, daily u64)]
+// accounts: payer (signer, w), vault (w), system program
+fn create(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    let [payer, vault, system, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    if !payer.is_signer || *system.key != SYSTEM {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let key = VerifyingKey::ref_from_bytes(data).map_err(|_| ProgramError::InvalidInstructionData)?;
-    let mut d = vault.try_borrow_mut_data()?;
-    if d[0] != EMPTY {
-        return Err(ProgramError::AccountAlreadyInitialized);
-    }
-    d[0] = ACTIVE;
-    d[1..1 + PUBLIC_KEY_LEN].copy_from_slice(key.as_bytes());
-    Ok(())
-}
-
-// [1][amount 8][signature 849]; accounts: vault, recipient, next (all writable).
-fn spend(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
-    let [vault, recipient, next, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
-    check_vault(id, vault)?;
-    check_vault(id, next)?;
-    if !recipient.is_writable {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    if vault.key == next.key || vault.key == recipient.key {
-        return Err(ProgramError::InvalidArgument);
-    }
-    if data.len() != 8 + SIGNATURE_LEN {
+    if data.len() < VK + 1 + 1 + VK + 8 + 1 {
         return Err(ProgramError::InvalidInstructionData);
     }
-    let amount = u64::from_le_bytes(data[..8].try_into().unwrap());
-    let signature = Signature::ref_from_bytes(&data[8..]).map_err(|_| ProgramError::InvalidInstructionData)?;
-
-    if next.try_borrow_data()?[0] != ACTIVE {
-        return Err(err(3));
+    let vk = &data[..VK];
+    VerifyingKey::ref_from_bytes(vk).map_err(|_| ProgramError::InvalidInstructionData)?;
+    let bump = data[VK];
+    let has_rec = data[VK + 1];
+    let rvk = &data[VK + 2..VK + 2 + VK];
+    let mut o = VK + 2 + VK;
+    let delay = i64_at(data, o);
+    o += 8;
+    let n = data[o] as usize;
+    o += 1;
+    if has_rec > 1 || !(0..=MAX_DELAY).contains(&delay) || n > MAX_LIMITS || data.len() != o + n * 40 {
+        return Err(err(code::BAD_SETTINGS));
     }
-    {
-        let d = vault.try_borrow_data()?;
-        match d[0] {
-            ACTIVE => {}
-            SPENT => return Err(err(2)),
-            _ => return Err(ProgramError::UninitializedAccount),
+    // the address commits to the first key AND every setting, so nobody can
+    // create this vault first with looser limits
+    let vid = vault_id(vk, &data[VK + 1..]);
+    let pda = Pubkey::create_program_address(&[b"vault".as_ref(), vid.as_ref(), &[bump]], id).map_err(|_| err(code::BAD_ADDRESS))?;
+    if pda != *vault.key {
+        return Err(err(code::BAD_ADDRESS));
+    }
+    let bump_b = [bump];
+    let seeds: &[&[u8]] = &[b"vault", &vid, &bump_b];
+    let rent = Rent::get()?.minimum_balance(VAULT_LEN);
+    let sys = |data: Vec<u8>, metas: Vec<AccountMeta>, infos: &[AccountInfo]| invoke_signed(&Instruction { program_id: SYSTEM, accounts: metas, data }, infos, &[seeds]);
+    if vault.lamports() == 0 {
+        let mut d = vec![0u8; 52];
+        d[4..12].copy_from_slice(&rent.to_le_bytes());
+        d[12..20].copy_from_slice(&(VAULT_LEN as u64).to_le_bytes());
+        d[20..52].copy_from_slice(id.as_ref());
+        sys(d, vec![AccountMeta::new(*payer.key, true), AccountMeta::new(*vault.key, true)], &[payer.clone(), vault.clone(), system.clone()])?;
+    } else {
+        // someone sent lamports here first: top up, allocate, assign
+        if vault.owner != &SYSTEM || vault.data_len() != 0 {
+            return Err(ProgramError::AccountAlreadyInitialized);
         }
-        let digest = spend_digest(id, vault.key, recipient.key, next.key, amount);
-        VerifyingKey::ref_from_bytes(&d[1..1 + PUBLIC_KEY_LEN])
-            .map_err(|_| ProgramError::InvalidAccountData)?
-            .verify(&digest, signature)
-            .map_err(|_| err(1))?;
+        if vault.lamports() < rent {
+            let mut d = vec![2u8, 0, 0, 0];
+            d.extend_from_slice(&(rent - vault.lamports()).to_le_bytes());
+            sys(d, vec![AccountMeta::new(*payer.key, true), AccountMeta::new(*vault.key, false)], &[payer.clone(), vault.clone(), system.clone()])?;
+        }
+        let mut d = vec![8u8, 0, 0, 0];
+        d.extend_from_slice(&(VAULT_LEN as u64).to_le_bytes());
+        sys(d, vec![AccountMeta::new(*vault.key, true)], &[vault.clone(), system.clone()])?;
+        let mut d = vec![1u8, 0, 0, 0];
+        d.extend_from_slice(id.as_ref());
+        sys(d, vec![AccountMeta::new(*vault.key, true)], &[vault.clone(), system.clone()])?;
     }
-
-    let keep = Rent::get()?.minimum_balance(VAULT_LEN);
-    let free = vault.lamports().checked_sub(keep).ok_or(err(4))?;
-    let change = free.checked_sub(amount).ok_or(err(4))?;
-    **vault.try_borrow_mut_lamports()? = keep;
-    **recipient.try_borrow_mut_lamports()? = recipient.lamports().checked_add(amount).ok_or(err(4))?;
-    **next.try_borrow_mut_lamports()? = next.lamports().checked_add(change).ok_or(err(4))?;
-
-    let mut d = vault.try_borrow_mut_data()?;
-    d[0] = SPENT;
-    d[1 + PUBLIC_KEY_LEN..].copy_from_slice(next.key.as_ref());
+    let mut v = vault.try_borrow_mut_data()?;
+    v[off::VERSION] = 2;
+    v[off::BUMP] = bump;
+    put(&mut v, off::ID, &vid);
+    put(&mut v, off::VK, vk);
+    v[off::HAS_REC] = has_rec;
+    if has_rec == 1 {
+        VerifyingKey::ref_from_bytes(rvk).map_err(|_| ProgramError::InvalidInstructionData)?;
+        put(&mut v, off::RVK, rvk);
+    }
+    put(&mut v, off::DELAY, &delay.to_le_bytes());
+    v[off::NLIM] = n as u8;
+    for i in 0..n {
+        let s = o + i * 40;
+        let at = off::LIMITS + i * off::LIMIT_LEN;
+        put(&mut v, at, &data[s..s + 32]);
+        put(&mut v, at + 32, &data[s + 32..s + 40]);
+    }
     Ok(())
 }
 
-// [2]; accounts: spent vault, its recorded next. Anyone may call.
-fn forward(id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
-    let [vault, next, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
-    check_vault(id, vault)?;
-    check_vault(id, next)?;
-    {
-        let d = vault.try_borrow_data()?;
-        if d[0] != SPENT {
-            return Err(err(5));
+// ---------- moving assets out ----------
+struct Asset<'a, 'b> {
+    src: [u8; 32],          // vault token account, zeros for SOL
+    mint: [u8; 32],         // zeros for SOL
+    token: Option<(&'a AccountInfo<'b>, &'a AccountInfo<'b>)>, // (vault token account, token program)
+}
+
+fn asset<'a, 'b>(vault: &AccountInfo<'b>, rest: &'a [AccountInfo<'b>]) -> Result<Asset<'a, 'b>, ProgramError> {
+    match rest {
+        [] => Ok(Asset { src: [0; 32], mint: [0; 32], token: None }),
+        [ta, prog, ..] => {
+            if (*prog.key != TOKEN && *prog.key != TOKEN_2022) || ta.owner != prog.key || !ta.is_writable {
+                return Err(err(code::BAD_TOKEN_ACCOUNT));
+            }
+            let d = ta.try_borrow_data()?;
+            if d.len() < 165 || &d[32..64] != vault.key.as_ref() {
+                return Err(err(code::BAD_TOKEN_ACCOUNT));
+            }
+            Ok(Asset { src: ta.key.to_bytes(), mint: d[..32].try_into().unwrap(), token: Some((ta, prog)) })
         }
-        if &d[1 + PUBLIC_KEY_LEN..] != next.key.as_ref() {
-            return Err(err(6));
+        _ => Err(ProgramError::NotEnoughAccountKeys),
+    }
+}
+
+fn pay_out<'b>(vault: &AccountInfo<'b>, dest: &AccountInfo<'b>, a: &Asset<'_, 'b>, amount: u64) -> ProgramResult {
+    match a.token {
+        None => {
+            let keep = Rent::get()?.minimum_balance(VAULT_LEN);
+            let left = vault.lamports().checked_sub(amount).filter(|l| *l >= keep).ok_or(err(code::TOO_MUCH))?;
+            **vault.try_borrow_mut_lamports()? = left;
+            **dest.try_borrow_mut_lamports()? = dest.lamports().checked_add(amount).ok_or(err(code::TOO_MUCH))?;
+            Ok(())
+        }
+        Some((ta, prog)) => {
+            let (vid, bump) = {
+                let v = vault.try_borrow_data()?;
+                (<[u8; 32]>::try_from(&v[off::ID..off::ID + 32]).unwrap(), v[off::BUMP])
+            };
+            let mut d = vec![3u8];
+            d.extend_from_slice(&amount.to_le_bytes());
+            let ix = Instruction {
+                program_id: *prog.key,
+                accounts: vec![AccountMeta::new(*ta.key, false), AccountMeta::new(*dest.key, false), AccountMeta::new_readonly(*vault.key, true)],
+                data: d,
+            };
+            invoke_signed(&ix, &[ta.clone(), dest.clone(), vault.clone(), prog.clone()], &[&[b"vault".as_ref(), vid.as_ref(), &[bump]]])
+                .map_err(|_| err(code::TOO_MUCH))
         }
     }
-    let keep = Rent::get()?.minimum_balance(VAULT_LEN);
-    let extra = vault.lamports().saturating_sub(keep);
-    if extra > 0 {
-        **vault.try_borrow_mut_lamports()? = keep;
-        **next.try_borrow_mut_lamports()? = next.lamports().checked_add(extra).ok_or(err(4))?;
+}
+
+// [1][mode: 0 instant, 1 request][amount u64][next vk 41][signature 849]
+// accounts: vault, dest, (vault token account, token program)
+fn spend(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    let [vault, dest, rest @ ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    check_vault(id, vault)?;
+    if data.len() != 1 + 8 + VK + SIG || !dest.is_writable || dest.key == vault.key {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let mode = data[0];
+    let amount = u64_at(data, 1);
+    let next = &data[9..9 + VK];
+    let sig = &data[9 + VK..];
+    if mode > 1 || amount == 0 {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    VerifyingKey::ref_from_bytes(next).map_err(|_| ProgramError::InvalidInstructionData)?;
+    let a = asset(vault, rest)?;
+    let now = Clock::get()?.unix_timestamp;
+    {
+        let mut v = vault.try_borrow_mut_data()?;
+        let seq = u64_at(&v, off::SEQ);
+        let digest = spend_digest(id, vault.key, seq, mode, dest.key, &a.src, amount, next);
+        verify(&v[off::VK..off::VK + VK], &digest, sig)?;
+        put(&mut v, off::VK, next);
+        put(&mut v, off::SEQ, &(seq + 1).to_le_bytes());
+        if mode == 1 {
+            let slot = (0..MAX_PENDING).find(|i| v[off::PENDING + i * off::PENDING_LEN] == 0).ok_or(err(code::NO_SLOT))?;
+            let at = off::PENDING + slot * off::PENDING_LEN;
+            let ready = now + i64_at(&v, off::DELAY);
+            v[at] = 1;
+            v[at + 1] = a.token.is_some() as u8;
+            put(&mut v, at + 2, dest.key.as_ref());
+            put(&mut v, at + 34, &a.src);
+            put(&mut v, at + 66, &amount.to_le_bytes());
+            put(&mut v, at + 74, &ready.to_le_bytes());
+            return Ok(());
+        }
+        // instant: within this asset's daily allowance
+        let n = v[off::NLIM] as usize;
+        let i = (0..n).find(|i| v[off::LIMITS + i * off::LIMIT_LEN..][..32] == a.mint).ok_or(err(code::OVER_INSTANT))?;
+        let at = off::LIMITS + i * off::LIMIT_LEN;
+        let daily = u64_at(&v, at + 32);
+        let (mut spent, mut window) = (u64_at(&v, at + 40), i64_at(&v, at + 48));
+        if now - window >= DAY {
+            spent = 0;
+            window = now;
+        }
+        spent = spent.checked_add(amount).filter(|s| *s <= daily).ok_or(err(code::OVER_INSTANT))?;
+        put(&mut v, at + 40, &spent.to_le_bytes());
+        put(&mut v, at + 48, &window.to_le_bytes());
+    }
+    pay_out(vault, dest, &a, amount)
+}
+
+// [2][slot]; accounts: vault, dest, (vault token account, token program). Anyone, once ready.
+fn execute(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    let [vault, dest, rest @ ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    check_vault(id, vault)?;
+    let slot = *data.first().ok_or(ProgramError::InvalidInstructionData)? as usize;
+    if slot >= MAX_PENDING || !dest.is_writable {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let a = asset(vault, rest)?;
+    let amount = {
+        let mut v = vault.try_borrow_mut_data()?;
+        let at = off::PENDING + slot * off::PENDING_LEN;
+        if v[at] != 1 {
+            return Err(err(code::EMPTY_SLOT));
+        }
+        if &v[at + 2..at + 34] != dest.key.as_ref() || v[at + 34..at + 66] != a.src {
+            return Err(err(code::WRONG_DEST));
+        }
+        if Clock::get()?.unix_timestamp < i64_at(&v, at + 74) {
+            return Err(err(code::NOT_READY));
+        }
+        let amount = u64_at(&v, at + 66);
+        v[at..at + off::PENDING_LEN].fill(0);
+        amount
+    };
+    pay_out(vault, dest, &a, amount)
+}
+
+// [3][slot][next vk 41][signature 849]: the main key cancels one request.
+fn cancel(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    let [vault, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    check_vault(id, vault)?;
+    if data.len() != 1 + VK + SIG || data[0] as usize >= MAX_PENDING {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let (slot, next, sig) = (data[0], &data[1..1 + VK], &data[1 + VK..]);
+    VerifyingKey::ref_from_bytes(next).map_err(|_| ProgramError::InvalidInstructionData)?;
+    let mut v = vault.try_borrow_mut_data()?;
+    let seq = u64_at(&v, off::SEQ);
+    verify(&v[off::VK..off::VK + VK], &cancel_digest(id, vault.key, seq, slot, next), sig)?;
+    put(&mut v, off::VK, next);
+    put(&mut v, off::SEQ, &(seq + 1).to_le_bytes());
+    let at = off::PENDING + slot as usize * off::PENDING_LEN;
+    if v[at] != 1 {
+        return Err(err(code::EMPTY_SLOT));
+    }
+    v[at..at + off::PENDING_LEN].fill(0);
+    Ok(())
+}
+
+// [4][action: 0 cancel all, 1 cancel all + new main key][new vk 41][next recovery vk 41][signature 849]
+fn recover(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    let [vault, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    check_vault(id, vault)?;
+    if data.len() != 1 + VK + VK + SIG || data[0] > 1 {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let (action, new_vk, next_rvk, sig) = (data[0], &data[1..1 + VK], &data[1 + VK..1 + 2 * VK], &data[1 + 2 * VK..]);
+    VerifyingKey::ref_from_bytes(next_rvk).map_err(|_| ProgramError::InvalidInstructionData)?;
+    if action == 1 {
+        VerifyingKey::ref_from_bytes(new_vk).map_err(|_| ProgramError::InvalidInstructionData)?;
+    }
+    let mut v = vault.try_borrow_mut_data()?;
+    if v[off::HAS_REC] != 1 {
+        return Err(err(code::NO_RECOVERY));
+    }
+    let rseq = u64_at(&v, off::RSEQ);
+    verify(&v[off::RVK..off::RVK + VK], &recover_digest(id, vault.key, rseq, action, new_vk, next_rvk), sig)?;
+    put(&mut v, off::RVK, next_rvk);
+    put(&mut v, off::RSEQ, &(rseq + 1).to_le_bytes());
+    v[off::PENDING..off::LEN].fill(0);
+    if action == 1 {
+        put(&mut v, off::VK, new_vk);
     }
     Ok(())
 }
