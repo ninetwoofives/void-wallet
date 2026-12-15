@@ -61,6 +61,7 @@ const setTokAmt = (d, a) => new DataView(d.buffer, d.byteOffset).setBigUint64(64
 function solWorld(net) {
   const accts = new Map(), txs = new Map(), byAddr = new Map();
   let granted = false;
+  accts.set('1nc1nerator11111111111111111111111111111111', { lamports: 1_000_000_000n, data: new Uint8Array(0), owner: SYS });
   accts.set(PREVIEW_PROGRAM, { lamports: 1_141_440n, data: new Uint8Array(36), owner: LOADER, executable: true });
   if (net === 'test') accts.set(USDC_TEST, { lamports: rent(82), data: mintData(6), owner: TOKEN });
   for (const m of Object.keys({ EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: 1 })) if (net === 'main') accts.set(m, { lamports: rent(82), data: mintData(6), owner: TOKEN });
@@ -102,6 +103,19 @@ function solWorld(net) {
       }
       if (ix.program === TOKEN || ix.program === TOKEN22) {
         let src, dst, amt;
+        if (d[0] === 15 || d[0] === 8) { // burn: tokens and supply go down
+          const [acct, mint] = ix.accounts, s = acc(acct), m = acc(mint); amt = v.getBigUint64(1, true);
+          if (!s || tokAmt(s.data) < amt) fail('insufficient token balance');
+          setTokAmt(s.data, tokAmt(s.data) - amt);
+          if (m) { const mv = new DataView(m.data.buffer, m.data.byteOffset); mv.setBigUint64(36, mv.getBigUint64(36, true) - (mv.getBigUint64(36, true) >= amt ? amt : mv.getBigUint64(36, true)), true); }
+          continue;
+        }
+        if (d[0] === 9) { // close an empty account, rent to dest
+          const [acct, dest] = ix.accounts, s = acc(acct);
+          if (!s || tokAmt(s.data) !== 0n) fail('non-native account can only be closed if its balance is zero');
+          lam(dest, s.lamports); A.delete(acct);
+          continue;
+        }
         if (d[0] === 3) { [src, dst] = ix.accounts; amt = v.getBigUint64(1, true); }
         else if (d[0] === 12) { [src, , dst] = ix.accounts; amt = v.getBigUint64(1, true); }
         else continue;

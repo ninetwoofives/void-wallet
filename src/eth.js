@@ -129,6 +129,9 @@ export function personalSign(priv, message) {
   return '0x' + bytesToHex(concatBytes(sig.slice(1), Uint8Array.of(27 + sig[0])));
 }
 
+// Nobody holds the key for this address: what goes in never comes out.
+export const DEAD = '0x000000000000000000000000000000000000dEaD';
+
 export function ethRpc(url, fetchFn = (...a) => fetch(...a)) {
   let id = 0;
   const call = async (method, params = []) => {

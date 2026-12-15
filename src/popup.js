@@ -15,7 +15,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.6.3';
+const VERSION = '0.6.4';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -496,7 +496,7 @@ const SCREENS = {
       ${err()}
       <div class="grow"></div>
       ${isMain() ? `<p class="xs mut" style="margin:0 0 8px">mainnet · ${limitTxt()}</p>` : ''}
-      <button class="btn">[ REVIEW ]</button>
+      <div class="row2b"><button class="btn">[ REVIEW ]</button><button type="button" class="btn burnb" data-go="burn" data-arg="${esc(a.id)}" aria-label="Burn instead">[ BURN ]</button></div>
     </form>`, {
       max() {
         if (a.balance == null) return;
@@ -522,7 +522,43 @@ const SCREENS = {
     $('#amt').addEventListener('input', () => { max = false; showUsd(); });
   },
 
+  // Burn: destroy an asset on purpose. Tokens are burned by the token program;
+  // coins go where no key can ever spend them.
+  burn(id = 'sol') {
+    const list = B.assets.filter((x) => x.balance != null && x.balance > 0n);
+    const a = assetById(id) || list[0] || assetById('sol');
+    const where = burnWhere(a);
+    let max = false;
+    render(`<form class="scr" data-form="burn" autocomplete="off">
+      ${top('send', 'BURN · ' + N().label)}
+      <label class="f" for="as">ASSET</label>
+      <select class="in" id="as">${(list.length ? list : [a]).map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.sym)} · ${N()[x.chain].name}${x.kind !== 'native' ? ' token' : ''}</option>`).join('')}</select>
+      <label class="f" for="amt" style="display:flex;justify-content:space-between"><span>AMOUNT · ${esc(a.sym)}</span><button type="button" class="lnk" data-act="max">bal ${a.balance == null ? '…' : fmtA(a, a.balance)} [ all ]</button></label>
+      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" autofocus>
+      <div class="burnto"><span class="xs mut">GOES TO</span><span>${esc(where[0])}</span><span class="xs mut">${esc(where[1])}</span></div>
+      ${err()}
+      <div class="grow"></div>
+      <p class="xs red" style="margin:0 0 8px">burned is gone. nobody can bring it back.</p>
+      <button class="btn">[ REVIEW BURN ]</button>
+    </form>`, {
+      max() { if (a.balance == null) return; max = true; $('#amt').value = fmtA(a, a.balance, a.decimals); },
+      async submit() {
+        setErr('');
+        const amount = C.parseUnits($('#amt').value, a.decimals);
+        if (!amount || amount <= 0n) return bad('enter an amount');
+        if (a.balance == null) return bad('balance not loaded yet');
+        if (!max && amount > a.balance) return bad('more than your balance');
+        setHole('scan');
+        try { const p = await plan(a, burnTarget(a), amount, max && a.kind === 'native', true); p.back = 'burn'; go('review', p); } catch (e) { bad(e.message.slice(0, 140)); }
+      },
+    });
+    function bad(m) { setHole('glitch'); setErr(m); }
+    $('#as').addEventListener('change', (e) => go('burn', e.target.value));
+    $('#amt').addEventListener('input', () => { max = false; });
+  },
+
   review(p) {
+    if (p.burn) return burnReview(p);
     const firstTime = !M().book.includes(p.to.toLowerCase());
     const lookalike = M().book.find((b) => b !== p.to.toLowerCase() && b.slice(0, 4) === p.to.toLowerCase().slice(0, 4) && b.slice(-4) === p.to.toLowerCase().slice(-4));
     const checks = [
@@ -554,11 +590,11 @@ const SCREENS = {
     });
   },
 
-  sent({ chain, id }) {
+  sent({ chain, id, burn }) {
     render(`<div class="scr">
       <div class="grow" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px">
-        ${hole('nova', 190)}
-        <span style="font-size:20px;font-weight:700;letter-spacing:6px">SENT</span>
+        ${hole(burn ? 'collapse' : 'nova', 190)}
+        <span style="font-size:20px;font-weight:700;letter-spacing:6px">${burn ? 'BURNED' : 'SENT'}</span>
         <span class="xs mut" id="st">confirming… · ${esc(short(id))}</span>
       </div>
       <div class="row2"><a class="btn small" href="${N()[chain].tx(id)}" target="_blank" rel="noreferrer">[ VIEW ]</a><button type="button" class="btn small" data-go="home">[ HOME ]</button></div>
@@ -606,7 +642,7 @@ const SCREENS = {
     const items = [...M().log].reverse();
     render(`<div class="scr">
       <div class="top"><span class="mini">LOG <span class="xs mut" style="font-weight:400">${N().label}</span></span>${hole('idle', 28)}</div>
-      <div class="list" style="margin-top:12px">${items.length ? items.map((l) => `<div class="li"><span class="k sm ${l.kind === 'send' ? '' : 'mut'}">${l.kind.toUpperCase()}</span><span class="v">${esc(l.amount)} ${esc(l.sym || l.chain.toUpperCase())}${l.to ? ' → ' + esc(short(l.to)) : ''}</span><a class="xs" href="${N()[l.chain].tx(l.id)}" target="_blank" rel="noreferrer">[ view ]</a></div>`).join('') : '<p class="mut" style="margin:30px 0;text-align:center">nothing yet.</p>'}</div>
+      <div class="list" style="margin-top:12px">${items.length ? items.map((l) => `<div class="li"><span class="k sm ${l.kind === 'send' ? '' : l.kind === 'burn' ? 'red' : 'mut'}">${l.kind.toUpperCase()}</span><span class="v">${esc(l.amount)} ${esc(l.sym || l.chain.toUpperCase())}${l.to ? ' → ' + esc(short(l.to)) : ''}</span><a class="xs" href="${N()[l.chain].tx(l.id)}" target="_blank" rel="noreferrer">[ view ]</a></div>`).join('') : '<p class="mut" style="margin:30px 0;text-align:center">nothing yet.</p>'}</div>
       <p class="xs mut" style="margin:14px 0 0">kept on this device only.</p>
     </div>${nav('log')}`);
   },
@@ -906,24 +942,28 @@ async function refresh(force) {
 }
 
 // ---------- planning a send: every check runs before you can sign ----------
-async function plan(a, to, amount, max) {
-  const p = await ({ sol: planSol, eth: planEth, btc: planBtc }[a.chain])(a, to, amount, max);
+async function plan(a, to, amount, max, burn = false) {
+  const p = await ({ sol: planSol, eth: planEth, btc: planBtc }[a.chain])(a, to, amount, max, burn);
+  p.burn = burn;
   if (isMain()) {
     const v = usdOf(a, p.amount);
     p.usd = v;
-    if (a.cg) p.block ||= limitCheck(p.checks, v, false);
+    if (burn) p.checks.push([!(v > 0), v > 0 ? `destroys ≈ ${usd(v)} for good` : 'no price · nothing of known value']);
+    else if (a.cg) p.block ||= limitCheck(p.checks, v, false);
     else p.checks.push([false, a.nft ? 'nft · no price, limit not applied' : 'unknown token · no price, no limit']);
   }
   return p;
 }
 
-async function planSol(a, to, amount, max) {
+async function planSol(a, to, amount, max, burn = false) {
   const r = R.sol(), checks = []; let block = '';
-  const [owner, solBal, price] = await Promise.all([r.accountOwner(to), r.balance(W.sol), r.priorityFee()]);
+  const tokBurn = burn && a.kind === 'spl';
+  const [owner, solBal, price] = await Promise.all([tokBurn ? null : r.accountOwner(to), r.balance(W.sol), r.priorityFee()]);
   if (owner === S.PROGRAM.token || owner === S.PROGRAM.token2022) block = 'TOKEN ACCOUNT · USE WALLET ADDRESS';
   else if (owner && owner !== S.PROGRAM.system) checks.push([false, 'address is a program account']);
-  let extra = 0n;
-  if (a.kind === 'spl') {
+  let extra = 0n, close = tokBurn && amount === a.balance;
+  const ixsFor = (amt, cl) => (tokBurn ? S.burnInstructions(W.sol, a, amt, cl) : S.sendInstructions(W.sol, a, to, amt));
+  if (a.kind === 'spl' && !tokBurn) {
     const ataExists = !!(await r.accountOwner(S.ataOf(to, a.mint, a.program)));
     if (!ataExists) { extra = ATA_RENT; checks.push([true, 'opens their token account · 0.00204 SOL']); }
     else checks.push([true, 'their token account exists']);
@@ -931,7 +971,10 @@ async function planSol(a, to, amount, max) {
   // simulate with a generous limit, then pay for what it used (+25%)
   const bh = await r.blockhash();
   const simAmount = a.kind === 'native' && max ? (amount > 200_000n ? amount - 100_000n : 1n) : amount;
-  const sim = await r.simulate(S.signMessage(W.solPriv, S.compileMessage(W.sol, [S.ix.cuLimit(400_000), ...S.sendInstructions(W.sol, a, to, simAmount)], bh)).tx);
+  const simWith = (cl) => r.simulate(S.signMessage(W.solPriv, S.compileMessage(W.sol, [S.ix.cuLimit(400_000), ...ixsFor(simAmount, cl)], bh)).tx);
+  let sim = await simWith(close);
+  if (close && sim.err) { close = false; sim = await simWith(false); } // e.g. a token account holding withheld fees can't close
+  if (tokBurn) checks.push([true, close ? 'closes the empty account · 0.00204 SOL rent back' : 'burned by the token program · supply goes down']);
   const units = Math.min(400_000, Math.ceil((sim.unitsConsumed || 50_000) * 1.25) + 1000);
   const fee = S.SOL.fee + (BigInt(units) * price + 999_999n) / 1_000_000n;
   if (a.kind === 'native' && max) amount = solBal - fee;
@@ -947,8 +990,40 @@ async function planSol(a, to, amount, max) {
     if (fee + extra > solBal) { checks.push([false, 'not enough SOL for the fee']); block ||= 'NEED SOL FOR FEES'; }
   }
   if (a.unknown) checks.push([false, 'unknown token. check the mint.']);
-  checks.push([true, `only ${fmtA(a, amount)} ${a.sym} + fee leaves`]);
-  return { asset: a, to, amount, fee: fee + extra, units, price, checks, block };
+  checks.push([true, burn ? `only ${fmtA(a, amount)} ${a.sym} is burned` : `only ${fmtA(a, amount)} ${a.sym} + fee leaves`]);
+  return { asset: a, to, amount, fee: fee + extra, units, price, checks, block, close };
+}
+const burnTarget = (a) => ({ sol: S.INCINERATOR, eth: E.DEAD, btc: 'OP_RETURN' }[a.chain]);
+function burnWhere(a) {
+  if (a.chain === 'sol' && a.kind === 'spl') return ['token program · burn', 'supply goes down. the empty account closes, rent comes back.'];
+  if (a.chain === 'sol') return ['incinerator · 1nc1ne…1111', 'a solana address no key exists for.'];
+  if (a.chain === 'eth') return ['0x…dEaD', 'an address no one holds the key to.'];
+  return ['OP_RETURN', 'an output bitcoin can never spend. provable on-chain.'];
+}
+function burnReview(p) {
+  const nft = p.asset.nft, back = nft ? 'nfts' : 'burn';
+  render(`<div class="scr">
+    ${top(back, 'BURN · ' + N().label, 0)}
+    <div style="margin-top:2px">${hole('collapse', 104)}</div>
+    <div style="text-align:center;margin-top:4px"><div style="font-size:24px;font-weight:500">${fmtA(p.asset, p.amount)} ${esc(p.asset.sym)}</div>
+    <div class="xs mut" style="margin-top:2px">→ ${esc(burnWhere(p.asset)[0])} · fee ${fmtC(p.asset.chain, p.fee)} ${FEE_SYM[p.asset.chain]}${p.usd != null ? ' · ≈ ' + usd(p.usd) : ''}</div></div>
+    <div class="checks" style="margin-top:14px">${[...p.checks, [true, `network: ${N()[p.asset.chain].name}`]].map(([ok, t]) => `<div class="${ok ? '' : 'bad'}"><b>${ok ? 'ok' : '!'}</b><span class="${ok ? 'mut' : ''}">${esc(t)}</span></div>`).join('')}</div>
+    <label class="f" for="cf">TYPE BURN</label><input class="in" id="cf" spellcheck="false" autocomplete="off" placeholder="burn">
+    ${err()}
+    <div class="grow"></div>
+    ${p.block ? `<button type="button" class="btn" disabled>[ ${esc(p.block)} ]</button>` : holdBtn('burn', isMain() ? 'HOLD TO BURN · REAL' : 'HOLD TO BURN')}
+  </div>`, {
+    async burn() {
+      if ($('#cf').value.trim().toLowerCase() !== 'burn') { setHole('glitch'); return setErr('type burn to confirm'); }
+      setHole('swallow'); setErr('');
+      try {
+        const id = await broadcast(p);
+        addLog({ kind: 'burn', chain: p.asset.chain, amount: fmtA(p.asset, p.amount), sym: p.asset.sym, id });
+        B.at = null; if (p.asset.chain === 'btc') B.btcAt = null; if (nft) NFTS.at = 0;
+        go('sent', { chain: p.asset.chain, id, burn: true });
+      } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
+    },
+  });
 }
 function simError(sim) {
   const log = (sim.logs || []).reverse().find((l) => /error|insufficient|failed/i.test(l));
@@ -984,12 +1059,12 @@ async function btcUtxos() {
   const lists = await Promise.all(scan.used.filter((u) => u.balance > 0n).map(async (u) => (await api.utxos(u.address)).map((x) => ({ txid: x.txid, vout: x.vout, value: BigInt(x.value), key: u, exposed: u.exposed }))));
   return { scan, utxos: lists.flat() };
 }
-async function planBtc(a, to, amount, max) {
+async function planBtc(a, to, amount, max, burn = false) {
   const api = R.btc(), checks = []; let block = '';
   const [{ scan, utxos }, feeRate] = await Promise.all([btcUtxos(), api.feeRate()]);
   const change = Bt.btcKey(W.seed, net(), 1, scan.nextChange).address;
   let built;
-  try { built = Bt.buildSend({ utxos, to, amount, feeRate, changeAddress: change, net: net(), sweep: max }); }
+  try { built = Bt.buildSend({ utxos, to, amount, feeRate, changeAddress: change, net: net(), sweep: max, burn }); }
   catch (e) { return { asset: a, to, amount, fee: 0n, checks: [[false, e.message]], block: e.message.toUpperCase().slice(0, 30) }; }
   const exposedIn = utxos.filter((u) => u.exposed).length;
   if (exposedIn) checks.push([true, `spends ${exposedIn} exposed coin${exposedIn > 1 ? 's' : ''} first`]);
@@ -1002,7 +1077,8 @@ async function broadcast(p) {
   const c = p.asset.chain;
   if (c === 'sol') {
     const r = R.sol(), bh = await r.blockhash();
-    const ixs = [S.ix.cuLimit(p.units), ...(p.price > 0n ? [S.ix.cuPrice(p.price)] : []), ...S.sendInstructions(W.sol, p.asset, p.to, p.amount)];
+    const body = p.burn && p.asset.kind === 'spl' ? S.burnInstructions(W.sol, p.asset, p.amount, p.close) : S.sendInstructions(W.sol, p.asset, p.to, p.amount);
+    const ixs = [S.ix.cuLimit(p.units), ...(p.price > 0n ? [S.ix.cuPrice(p.price)] : []), ...body];
     return r.send(S.signMessage(W.solPriv, S.compileMessage(W.sol, ixs, bh)).tx);
   }
   if (c === 'eth') {
@@ -1655,8 +1731,16 @@ Object.assign(SCREENS, {
       ${x.sendable ? `<label class="f" for="to">SEND TO</label><input class="in" id="to" spellcheck="false" placeholder="${x.chain === 'sol' ? 'solana address' : '0x…'}">` : `<p class="xs red" style="margin:16px 0 0;text-align:center">${esc(x.why)} nft · sending it isn't supported yet</p>`}
       ${err()}
       <div class="grow"></div>
-      ${x.sendable ? '<button class="btn">[ REVIEW ]</button>' : ''}
+      ${x.sendable ? `<div class="row2b"><button class="btn">[ REVIEW ]</button><button type="button" class="btn burnb" data-act="burnNft">[ BURN ]</button></div>` : ''}
     </form>`, {
+      async burnNft() {
+        const sym = (name || 'NFT').slice(0, 16);
+        const asset = x.chain === 'sol'
+          ? { id: x.id, chain: 'sol', kind: 'spl', sym, decimals: 0, balance: 1n, mint: x.mint, program: x.program, nft: true }
+          : { id: x.id, chain: 'eth', kind: 'erc721', sym, decimals: 0, balance: 1n, contract: E.checksum(x.contract), tokenId: x.tokenId, nft: true };
+        setHole('scan');
+        try { go('review', await plan(asset, burnTarget(asset), 1n, false, true)); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
+      },
       async submit() {
         const to = $('#to').value.trim();
         if (!(x.chain === 'sol' ? S.validSolAddress(to) : E.validEthAddress(to))) { setHole('glitch'); return setErr('not a valid address'); }

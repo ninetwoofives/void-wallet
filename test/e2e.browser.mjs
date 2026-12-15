@@ -226,11 +226,12 @@ async function btcRoute(net, route) {
         const [x] = st.utxos.splice(k, 1); const s = statOf(st, x.address); s.spent_txo_count++; s.spent_txo_sum += x.value; s.tx_count++;
       });
       tx.outs.forEach((o, vout) => {
+        if (o.script[0] === bitcoin.opcodes.OP_RETURN) return; // a burn: never spendable
         const address = bitcoin.address.fromOutputScript(o.script, NETB[net]);
         st.utxos.push({ txid, vout, value: Number(o.value), address });
         const s = statOf(st, address); s.funded_txo_count++; s.funded_txo_sum += Number(o.value); s.tx_count++;
       });
-      seen.btc.push({ net, txid, ins: tx.ins.length, outs: tx.outs.map((o) => [bitcoin.address.fromOutputScript(o.script, NETB[net]), Number(o.value)]), fee: inSum - outSum, vsize: tx.virtualSize() });
+      seen.btc.push({ net, txid, ins: tx.ins.length, outs: tx.outs.map((o) => [o.script[0] === bitcoin.opcodes.OP_RETURN ? 'OP_RETURN' : bitcoin.address.fromOutputScript(o.script, NETB[net]), Number(o.value)]), fee: inSum - outSum, vsize: tx.virtualSize() });
       return route.fulfill({ status: 200, body: txid });
     } catch (e) { errors.push('btc mock: ' + e.message); return route.fulfill({ status: 400, body: e.message }); }
   }
@@ -393,6 +394,35 @@ await hold('[data-hold="sign"]'); await page.waitForSelector('text=SENT', { time
 if (eth.test.tok[ERC_USDC.test]['0x' + 'ab'.repeat(20)] !== 2_500_000n) fail('erc20 not received');
 step('USDC (ERC-20) sent');
 await click('text=[ HOME ]');
+
+// ---------------- burn ----------------
+const burn = async (asset, amount, name) => {
+  await click('[data-go="send"]'); await page.waitForSelector('#as'); await click('[data-go="burn"]'); await page.waitForSelector('text=[ REVIEW BURN ]');
+  await page.selectOption('#as', asset); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
+  await page.fill('#amt', amount); await shot('burn-' + name); await click('text=[ REVIEW BURN ]');
+  await page.waitForSelector('[data-hold="burn"]', { timeout: 15000 }); await page.waitForTimeout(300); await shot('burn-review-' + name);
+  await page.fill('#cf', 'burn'); await hold('[data-hold="burn"]'); await page.waitForSelector('text=BURNED', { timeout: 15000 });
+  await click('text=[ HOME ]'); await page.waitForTimeout(500);
+};
+{ // the confirm word is required
+  await click('[data-go="send"]'); await page.waitForSelector('#as'); await click('[data-go="burn"]'); await page.selectOption('#as', 'spl:' + USDC.test); await page.waitForTimeout(150);
+  await page.fill('#amt', '1'); await click('text=[ REVIEW BURN ]'); await page.waitForSelector('[data-hold="burn"]', { timeout: 15000 });
+  await hold('[data-hold="burn"]'); await page.waitForSelector('text=type burn to confirm');
+  if (tokAmount('test', S.ataOf(me.sol, USDC.test)) !== 20_000_000n) fail('burned without the word');
+  await click('[data-go="burn"]'); await click('[data-go="send"]'); await click('[data-go="home"]'); await page.waitForTimeout(300);
+}
+await burn('spl:' + USDC.test, '2', 'spl');
+if (tokAmount('test', S.ataOf(me.sol, USDC.test)) !== 18_000_000n) fail('spl burn: ' + tokAmount('test', S.ataOf(me.sol, USDC.test)));
+step('burn: 2 USDC burned by the token program (needs the word BURN and a hold)');
+await burn('sol', '0.01', 'sol');
+if (svm.test.getBalance(S.INCINERATOR) !== 10_000_000n) fail('sol burn: ' + svm.test.getBalance(S.INCINERATOR));
+step('burn: 0.01 SOL to the incinerator');
+await burn('erc20:' + ERC_USDC.test, '0.5', 'erc20');
+if (eth.test.tok[ERC_USDC.test][E.DEAD.toLowerCase()] !== 500_000n) fail('erc20 burn');
+step('burn: 0.5 USDC (ERC-20) to 0x…dEaD');
+await burn('btc', '0.0001', 'btc');
+{ const b = seen.btc.at(-1); if (b.outs[0][0] !== 'OP_RETURN' || b.outs[0][1] !== 10_000) fail('btc burn ' + JSON.stringify(b)); }
+step('burn: 0.0001 BTC into an OP_RETURN output (signatures verified)');
 
 // ---------------- quantum vault (devnet, real compiled program) ----------------
 {
