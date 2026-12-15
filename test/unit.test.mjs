@@ -1,0 +1,91 @@
+// Checks Void Wallet's own crypto against fixed vectors and against @solana/web3.js and ethers.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as C from '../src/core.js';
+import * as S from '../src/sol.js';
+import * as E from '../src/eth.js';
+import { Transaction, SystemProgram, PublicKey, Keypair } from '@solana/web3.js';
+import { HDNodeWallet, Transaction as EthTx, verifyMessage } from 'ethers';
+import { base58 } from '@scure/base';
+
+const ABOUT = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+
+test('vault: round trip, wrong password and tampering fail', async () => {
+  const { blob, key } = await C.seal('correct horse 9!', { mnemonic: ABOUT });
+  assert.equal((await C.open('correct horse 9!', blob)).secret.mnemonic, ABOUT);
+  assert.equal(C.openWithKey(key, blob).mnemonic, ABOUT);
+  await assert.rejects(C.open('wrong password', blob));
+  const bad = { ...blob, ct: blob.ct.slice(0, -2) + (blob.ct.endsWith('00') ? '01' : '00') };
+  assert.throws(() => C.openWithKey(key, bad));
+  assert.equal(blob.kdf.alg, 'argon2id'); assert.equal(blob.kdf.m, 65536);
+});
+
+test('SLIP-10 ed25519 matches the published test vector', () => {
+  const seed = C.hexToBytes('000102030405060708090a0b0c0d0e0f');
+  assert.equal(C.bytesToHex(C.slip10Ed25519(seed, "m/0'").key), '68e0fe46dfb67e368c75379acec591dad19df3cde26e63b93a8e704f1dade7a3');
+  assert.equal(C.bytesToHex(C.slip10Ed25519(seed, "m/0'/1'/2'/2'/1000000000'").key), '8f94d394a8e8fd6b1bc2f3f49f5c47e385281d5c17e65324b0f62483e37e8793');
+});
+
+test('Solana address matches Phantom-style derivation and web3.js', async () => {
+  const priv = C.solPriv(C.seedOf(ABOUT), 0);
+  const kp = await Keypair.fromSeed(priv);
+  assert.equal(S.solAddress(priv), kp.publicKey.toBase58());
+  assert.equal(S.solAddress(priv), 'HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk');
+});
+
+test('Solana transfer bytes equal web3.js and the signature verifies', async () => {
+  const priv = C.solPriv(C.seedOf(ABOUT), 0), from = S.solAddress(priv);
+  const to = (await Keypair.generate()).publicKey.toBase58(), bh = base58.encode(new Uint8Array(32).fill(7));
+  const { tx, signature } = S.signTransfer(priv, to, 1234567n, bh);
+  const ref = new Transaction({ feePayer: new PublicKey(from), recentBlockhash: bh }).add(SystemProgram.transfer({ fromPubkey: new PublicKey(from), toPubkey: new PublicKey(to), lamports: 1234567 }));
+  assert.equal(Buffer.from(S.transferMessage(from, to, 1234567n, bh)).toString('hex'), Buffer.from(await ref.serializeMessage()).toString('hex'));
+  const parsed = Transaction.from(Buffer.from(tx));
+  assert.ok(await parsed.verifySignatures());
+  assert.equal(base58.encode(parsed.signature), signature);
+});
+
+test('Ethereum address and EIP-1559 transfer match ethers', () => {
+  const seed = C.seedOf(ABOUT);
+  for (const i of [0, 1]) {
+    const w = HDNodeWallet.fromPhrase(ABOUT, undefined, `m/44'/60'/0'/0/${i}`);
+    assert.equal(E.ethAddress(C.ethPriv(seed, i)), w.address);
+  }
+  const priv = C.ethPriv(seed, 0);
+  const to = '0x' + 'ab'.repeat(20);
+  const { raw, hash } = E.signTransfer(priv, { chainId: 11155111, nonce: 5, maxPriorityFeePerGas: 1500000000n, maxFeePerGas: 30000000000n, to: E.checksum(to), value: 10n ** 16n });
+  const t = EthTx.from(raw);
+  assert.equal(t.from, E.ethAddress(priv)); assert.equal(t.hash, hash);
+  assert.equal(t.chainId, 11155111n); assert.equal(t.nonce, 5); assert.equal(t.value, 10n ** 16n); assert.equal(t.to, E.checksum(to)); assert.equal(t.gasLimit, 21000n); assert.equal(t.type, 2);
+  assert.equal(verifyMessage('hello void', E.personalSign(priv, 'hello void')), E.ethAddress(priv));
+});
+
+test('address checks', () => {
+  assert.ok(E.validEthAddress('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'));
+  assert.ok(!E.validEthAddress('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD'));
+  assert.ok(S.validSolAddress('HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk'));
+  assert.ok(!S.validSolAddress('HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpq0'));
+});
+
+test('post-quantum identity is deterministic and signs', () => {
+  const seed = C.seedOf(ABOUT), a = C.pqKeys(seed), b = C.pqKeys(seed);
+  assert.deepEqual(a.dsa.publicKey, b.dsa.publicKey);
+  assert.equal(a.dsa.publicKey.length, 1952); assert.equal(a.kem.publicKey.length, 1184);
+  const sig = C.pqSign('bind', a.dsa.secretKey);
+  assert.equal(sig.length, 3309); assert.ok(C.pqVerify(sig, 'bind', a.dsa.publicKey)); assert.ok(!C.pqVerify(sig, 'bind!', a.dsa.publicKey));
+});
+
+test('shards: any 2 of 3 rebuild the phrase, 12 and 24 words', () => {
+  for (const m of [ABOUT, C.newMnemonic()]) {
+    const sh = C.makeShards(m);
+    assert.equal(sh.length, 3);
+    for (const [i, j] of [[0, 1], [0, 2], [1, 2], [2, 0]]) assert.equal(C.joinShards(sh[i], sh[j]), m);
+    assert.equal(C.joinShards(sh[0], sh[0]), null);
+    assert.notEqual(sh[0].split(' ').slice(1).join(' '), m);
+  }
+});
+
+test('units', () => {
+  assert.equal(C.parseUnits('1.5', 9), 1500000000n); assert.equal(C.parseUnits('.000000001', 9), 1n);
+  assert.equal(C.parseUnits('1.0000000001', 9), null); assert.equal(C.parseUnits('abc', 9), null); assert.equal(C.parseUnits('', 9), null);
+  assert.equal(C.formatUnits(1500000000n, 9), '1.5'); assert.equal(C.formatUnits(10n ** 18n, 18), '1'); assert.equal(C.formatUnits(1n, 18), '0');
+});

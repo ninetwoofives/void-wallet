@@ -1,0 +1,56 @@
+# Void Wallet (v0.3.0)
+
+A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
+
+> **Not audited.** Mainnet is real money, and a bug can lose it. Mainnet stays off until you turn it on,
+> and each send is capped (default $100). Start with amounts you can afford to lose.
+
+## Install
+1. Unzip `void-wallet.zip`. Make sure `manifest.json` is directly inside the folder you pick, not in a nested folder.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and choose that folder.
+
+## Networks
+| | Testnet (default) | Mainnet (opt-in) |
+|---|---|---|
+| Solana | devnet | mainnet-beta |
+| Ethereum | Sepolia | Ethereum mainnet |
+| Bitcoin | signet | Bitcoin mainnet |
+
+To turn on mainnet, go to **SET → network**, tick the box, then hold the button. Each network keeps its own log, address book and tokens.
+
+The public Solana mainnet node is slow and rate-limited. For daily use, paste your own RPC URL (Helius, QuickNode, Triton…) under **SET → own node**.
+The wallet checks the genesis hash or chain id before it uses that node.
+
+## What it does
+| Part | How |
+|---|---|
+| Recovery phrase | 24-word BIP-39 phrase. Import takes 12 or 24 words, or 2 of 3 shards |
+| Vault | Argon2id (64 MiB, 3 passes) + XChaCha20-Poly1305. Only ciphertext is stored |
+| Solana | SLIP-10 `m/44'/501'/0'/0'`, the same address as Phantom. SOL, plus SPL tokens on Token and Token-2022 (the recipient's token account is opened automatically) |
+| Ethereum | BIP-32 `m/44'/60'/0'/0/i`. ETH plus ERC-20 (USDC, USDT and DAI built in; add others by contract address) |
+| Bitcoin | BIP-84 native SegWit (`bc1q…`). A fresh receive address each time, change to a fresh address, fee from mempool.space |
+| Post-quantum keys | ML-DSA-65 and ML-KEM-768, derived from the phrase. A signed proof file links them to your SOL, ETH and BTC addresses |
+| Shield | ETH: once the key has signed on-chain, moves tokens and ETH to the next unused key. BTC: sweeps coins sitting on addresses that have already spent. SOL: flagged only (see limits) |
+| Before you sign | Each send is simulated on the node first (Solana `simulateTransaction`, Ethereum `eth_estimateGas`). Also checks the address, flags first-time and lookalike addresses, warns on unknown tokens, and on mainnet checks the USD limit ($100 / $500 / $2000) |
+| Auto-lock | 5, 15 or 60 minutes. The unlocked key lives in `chrome.storage.session` and is gone when the browser closes |
+
+## Limits
+- **Not audited.** Treat mainnet as a beta.
+- No chain accepts post-quantum signatures for normal accounts yet. The PQ keys and proof are ready for when one does.
+- A Solana address *is* its public key, so the shield can't hide it. The next step is a hash-based vault.
+- Ethereum moves leave a few cents of ETH behind on the old key, because gas has to be reserved at the worst-case price.
+- Prices come from CoinGecko. If there's no price, a mainnet send is blocked rather than sent unchecked.
+- Not built yet: dapp connection, swaps, NFTs.
+
+## Develop
+- `npm install`
+- `npm test`: unit and chain tests. They check:
+  - matches against @solana/web3.js, ethers, bitcoinjs and the SLIP-10 and BIP-84 vectors
+  - SPL sends executed on the real Token and Token-2022 programs (LiteSVM)
+  - Bitcoin signatures verified with libsecp256k1
+- `npm run zip`: builds `dist/` and `void-wallet.zip`
+- `npm run e2e`: the full flow in Chromium on testnet and mainnet, against these nodes:
+  - Solana sends go to LiteSVM and really execute.
+  - The Ethereum mock checks signer, nonce and balances.
+  - The Bitcoin mock verifies every input signature.
