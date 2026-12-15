@@ -1,0 +1,10 @@
+[package]
+name = "void-vault-vectors"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+solana-winternitz = { version = "=0.3.0", features = ["sign"] }
+void-vault = { path = ".." }
+solana-pubkey = "4.2.1"

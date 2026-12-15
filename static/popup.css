@@ -42,7 +42,7 @@ input.in:focus,textarea.in:focus,.btn:focus-visible,a:focus-visible,button:focus
 .words span i{display:inline-block;width:18px;text-align:right;margin-right:6px;color:var(--mut);font-style:normal}
 .blur{filter:blur(5px);user-select:none}
 .cover{position:relative}.cover .btn{position:absolute;inset:0;margin:auto;width:150px;height:40px;background:#000}
-.nav{height:50px;flex:none;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line)}
+.nav{height:50px;flex:none;display:grid;grid-template-columns:repeat(6,1fr);border-top:1px solid var(--line)}
 .nav button{background:none;border:0;color:var(--mut);font:10px var(--mono);letter-spacing:1.5px;cursor:pointer}.nav button.on,.nav button:hover{color:var(--red)}
 .big{font-size:30px;font-weight:500;letter-spacing:1px;background:none;border:0;color:var(--txt);font-family:var(--mono);cursor:pointer;padding:0}
 .addr{word-break:break-all;font-size:12px;line-height:1.6;text-align:center;padding:10px 12px;border:1px solid var(--line);background:var(--panel);user-select:all}
@@ -129,3 +129,30 @@ pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;backgro
 .quick button{height:28px;background:none;border:1px solid var(--line);color:var(--mut);font:10px var(--mono);cursor:pointer;padding:0}
 .quick button:hover:not(:disabled){border-color:var(--red);color:var(--txt)}
 .quick button:disabled{opacity:.35;cursor:default}
+/* v0.5: the vault door (src/vaultdoor.js). States: sealed, open, empty,
+   alert, none; motion (dial, wheel, bars, swing) is played from JS. */
+.vd{--w:312px;position:relative;width:var(--w);aspect-ratio:4/3;margin:0 auto 14px;display:block;flex:none;border:0;padding:0;background:#000;cursor:pointer;perspective:1100px;border-radius:4px}
+.vd .vl{position:absolute;inset:0}.vd .vl svg{display:block;width:100%;height:100%}
+.vd .vl:first-of-type{border-radius:4px;overflow:hidden}
+.vd .vdoor{transform-origin:18.75% 50%;transform-style:preserve-3d;filter:drop-shadow(-6px 8px 10px rgba(0,0,0,.6))}
+.vd .vdoor svg{position:absolute;inset:0}.vd .vdoor .dsvg{transform:translateZ(0)}
+.vd .wheel{transform-box:view-box;transform-origin:230px 150px}
+.vd .dial{transform-box:view-box;transform-origin:318px 150px}
+.vd .gb{fill:var(--red);opacity:.9;transform-box:fill-box}
+.vd .led{fill:var(--red);filter:drop-shadow(0 0 3px var(--red))}
+.vd.unlatched .led,.vd.s-open .led,.vd.s-empty .led{fill:#2a2d30;filter:none}
+.vd.working .led{animation:vdBlink .5s steps(2) infinite}
+.vd.s-open .vdoor,.vd.s-empty .vdoor{transform:translateZ(6px) rotateY(-74deg);filter:brightness(.62) drop-shadow(-6px 8px 10px rgba(0,0,0,.6))}
+.vd.s-open .slide,.vd.s-empty .slide{transform:translateX(-16px)}
+.vd.s-open .wheel,.vd.s-empty .wheel{transform:rotate(-135deg)}
+.vd.s-empty .stack,.vd.nostack .stack{opacity:0}
+.vd.s-alert .led{animation:vdBlink .35s steps(2) infinite}
+.vd.s-alert{animation:vdShake .4s 2}
+.vd.s-none{filter:grayscale(1) brightness(.45);cursor:default}
+.vd.s-none .led{fill:#222;filter:none}
+.vd .lb{position:absolute;left:0;right:0;bottom:-15px;text-align:center;font-size:9px;letter-spacing:2px;color:var(--mut)}
+@keyframes vdBlink{50%{fill:#2a0a0d}}
+@keyframes vdShake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.vnum{font-size:10px;letter-spacing:2px;color:var(--mut);text-align:center}
+.vbal{font-size:26px;font-weight:500;text-align:center;letter-spacing:1px;margin-top:4px}
+.step{display:flex;gap:8px;font-size:10px;color:var(--mut);margin-top:3px}.step.on{color:var(--txt)}.step.ok b{color:var(--txt)}.step b{width:20px;flex:none;color:var(--red);font-weight:400}

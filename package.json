@@ -1,10 +1,10 @@
 {
   "name": "void-wallet",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/unit.test.mjs test/chains.test.mjs test/dapp.test.mjs",
+    "test": "node --test test/unit.test.mjs test/chains.test.mjs test/dapp.test.mjs test/wots.test.mjs test/vault.test.mjs",
     "build": "node build.mjs",
     "zip": "node build.mjs --zip",
     "e2e": "node test/e2e.browser.mjs"
