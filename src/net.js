@@ -5,12 +5,18 @@ export const NETS = {
     sol: { rpc: 'https://api.devnet.solana.com', genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', name: 'devnet', tx: (id) => `https://explorer.solana.com/tx/${id}?cluster=devnet` },
     eth: { rpc: 'https://ethereum-sepolia-rpc.publicnode.com', chainId: 11155111n, name: 'sepolia', tx: (id) => `https://sepolia.etherscan.io/tx/${id}` },
     btc: { api: 'https://mempool.space/signet/api', name: 'signet', tx: (id) => `https://mempool.space/signet/tx/${id}` },
+    base: { rpc: 'https://base-sepolia-rpc.publicnode.com', chainId: 84532n, name: 'base sepolia', opStack: true, tx: (id) => `https://sepolia.basescan.org/tx/${id}` },
+    bnb: { rpc: 'https://bsc-testnet-rpc.publicnode.com', chainId: 97n, name: 'bnb testnet', tx: (id) => `https://testnet.bscscan.com/tx/${id}` },
+    hype: { rpc: 'https://rpc.hyperliquid-testnet.xyz/evm', chainId: 998n, name: 'hyperevm testnet', tx: (id) => `https://testnet.purrsec.com/tx/${id}` },
   },
   main: {
     label: 'MAINNET',
     sol: { rpc: 'https://api.mainnet-beta.solana.com', genesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', name: 'solana', tx: (id) => `https://explorer.solana.com/tx/${id}` },
-    eth: { rpc: 'https://ethereum-rpc.publicnode.com', chainId: 1n, name: 'ethereum', tx: (id) => `https://etherscan.io/tx/${id}` },
+    eth: { rpc: 'https://ethereum-rpc.publicnode.com', chainId: 1n, name: 'ethereum', kyber: 'ethereum', tx: (id) => `https://etherscan.io/tx/${id}` },
     btc: { api: 'https://mempool.space/api', name: 'bitcoin', tx: (id) => `https://mempool.space/tx/${id}` },
+    base: { rpc: 'https://base-rpc.publicnode.com', chainId: 8453n, name: 'base', opStack: true, kyber: 'base', tx: (id) => `https://basescan.org/tx/${id}` },
+    bnb: { rpc: 'https://bsc-rpc.publicnode.com', chainId: 56n, name: 'bnb chain', kyber: 'bsc', tx: (id) => `https://bscscan.com/tx/${id}` },
+    hype: { rpc: 'https://rpc.hyperliquid.xyz/evm', chainId: 999n, name: 'hyperevm', kyber: 'hyperevm', tx: (id) => `https://hyperevmscan.io/tx/${id}` },
   },
 };
 
@@ -19,7 +25,12 @@ export const NATIVE = {
   sol: { sym: 'SOL', decimals: 9, cg: 'solana' },
   eth: { sym: 'ETH', decimals: 18, cg: 'ethereum' },
   btc: { sym: 'BTC', decimals: 8, cg: 'bitcoin' },
+  base: { sym: 'ETH', decimals: 18, cg: 'ethereum' },
+  bnb: { sym: 'BNB', decimals: 18, cg: 'binancecoin' },
+  hype: { sym: 'HYPE', decimals: 18, cg: 'hyperliquid' },
 };
+// Ethereum-style chains: one key and one 0x address works on all of them
+export const EVM = ['eth', 'base', 'bnb', 'hype'];
 export const KNOWN_SPL = {
   test: { '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU': { sym: 'USDC', cg: 'usd-coin', decimals: 6 } },
   main: {
@@ -31,11 +42,20 @@ export const KNOWN_SPL = {
   },
 };
 export const KNOWN_ERC20 = {
-  test: [{ addr: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', sym: 'USDC', decimals: 6, cg: 'usd-coin' }],
+  test: [
+    { addr: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', sym: 'USDC', decimals: 6, cg: 'usd-coin' },
+    { chain: 'base', addr: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', sym: 'USDC', decimals: 6, cg: 'usd-coin' },
+  ],
   main: [
     { addr: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', sym: 'USDC', decimals: 6, cg: 'usd-coin' },
     { addr: '0xdac17f958d2ee523a2206206994597c13d831ec7', sym: 'USDT', decimals: 6, cg: 'tether' },
     { addr: '0x6b175474e89094c44da98b954eedeac495271d0f', sym: 'DAI', decimals: 18, cg: 'dai' },
+    // checked against each chain's node: symbol() and decimals()
+    { chain: 'base', addr: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', sym: 'USDC', decimals: 6, cg: 'usd-coin' },
+    { chain: 'bnb', addr: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', sym: 'USDC', decimals: 18, cg: 'usd-coin' },
+    { chain: 'bnb', addr: '0x55d398326f99059ff775485246999027b3197955', sym: 'USDT', decimals: 18, cg: 'tether' },
+    { chain: 'hype', addr: '0xb88339cb7199b77e23db6e890353e22632ba630f', sym: 'USDC', decimals: 6, cg: 'usd-coin' },
+    { chain: 'hype', addr: '0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb', sym: 'USDT0', decimals: 6, cg: 'tether' },
   ],
 };
 // per-send USD caps on mainnet; 0 = off

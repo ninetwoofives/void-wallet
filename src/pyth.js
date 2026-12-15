@@ -19,6 +19,8 @@ export const FEEDS = {
   dai: 'b0948a5e5313200c632b51bb5ca32f6de0d36e9950a942d19751e833f70dabfd',
   bonk: '72b021217ca3fe68922a19aaf990109cb9d84e9ad004b4d2025ad6f529314419',
   'jupiter-exchange-solana': '0a0408d619e9380abad35060f9192039ed5042fa6f82301d0e48bb52be830996',
+  binancecoin: '2f95862b045670cd22bee3114c39763a4a08beeb663b145d283c31d7d1101c4f',
+  hyperliquid: '4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b',
 };
 export const MAX_AGE = 300; // seconds: older prices count as missing
 export const MAX_CONF = 0.02; // confidence wider than 2% of the price counts as missing

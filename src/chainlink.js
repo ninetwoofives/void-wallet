@@ -1,8 +1,10 @@
 // Chainlink price feeds on Ethereum, read with eth_call through the wallet's own
-// Ethereum node. Used only where Pyth's Solana feed is stale (DAI today).
+// Ethereum node. Used only where Pyth's Solana feed is stale (DAI and BNB today).
 export const FEEDS = {
   // DAI / USD aggregator proxy, 8 decimals, 1h heartbeat
   dai: '0xAed0c38402a5d19df6E4c03F4E2DceD6e29c1ee9',
+  // BNB / USD aggregator proxy, 8 decimals (description() checked: "BNB / USD")
+  binancecoin: '0x14e613AC84a31f709eadbdF89C6CC390fDc9540A',
 };
 export const LATEST_ROUND = '0xfeaf968c'; // latestRoundData()
 export const DECIMALS = 8;
