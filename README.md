@@ -1,4 +1,4 @@
-# Void Wallet (v0.7.0)
+# Void Wallet (v0.8.0)
 
 A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
 
@@ -18,6 +18,9 @@ A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum ke
 | Base | Base Sepolia (84532) | Base (8453) |
 | BNB Chain | BNB testnet (97) | BNB Chain (56) |
 | HyperEVM (HYPE) | HyperEVM testnet (998) | HyperEVM (999) |
+| Robinhood Chain | Robinhood testnet (46630) | Robinhood Chain (4663) |
+| Arc (Circle) | Arc testnet (5042002) | Arc (5042) |
+| Ink (Kraken) | Ink Sepolia (763373) | Ink (57073) |
 | Bitcoin | signet | Bitcoin mainnet |
 
 To turn on mainnet, go to **SET → network**, tick the box, then hold the button. Each network keeps its own log, address book and tokens.
@@ -32,6 +35,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Vault | Argon2id (64 MiB, 3 passes) + XChaCha20-Poly1305. Only ciphertext is stored |
 | Solana | SLIP-10 `m/44'/501'/0'/0'`, the same address as Phantom. SOL, plus SPL tokens on Token and Token-2022 (the recipient's token account is opened automatically) |
 | Ethereum | BIP-32 `m/44'/60'/0'/0/i`. ETH plus ERC-20 (USDC, USDT and DAI built in; add others by contract address) |
+| Robinhood Chain · Arc · Ink | The same 0x key and address again. Robinhood Chain and Ink pay gas in ETH (Ink adds the same Ethereum data fee as Base). Arc pays gas in **USDC**: on Arc, USDC is the chain's own coin (18 decimals) and the token at 0x3600…0000 is the same money seen through a 6-decimal window, so the wallet shows it once and refuses to add the window as a second token. EURC is built in on Arc. Robinhood Chain's tokenized stocks can carry country or account restrictions set by their issuer, so some may not move freely |
 | Base · BNB Chain · HyperEVM | The same 0x key and address as Ethereum. Native coin (ETH on Base, BNB, HYPE) plus tokens: USDC built in on each (and USDT on BNB, USDT0 on HyperEVM); add others by contract under SET → tokens, picking the chain. Base's extra Ethereum data fee is read from its fee oracle and counted. A chain only shows on HOME once it holds something. Because one key signs on all four chains, a signature on any of them exposes it on all; the shield moves funds on every one |
 | Bitcoin | BIP-84 native SegWit (`bc1q…`). A fresh receive address each time, change to a fresh address, fee from mempool.space |
 | Post-quantum keys | ML-DSA-65 and ML-KEM-768, derived from the phrase. A signed proof file links them to your SOL, ETH and BTC addresses |
@@ -40,7 +44,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Quick amounts | $5 · $20 · $100 · $500 · $2k · $10k buttons fill the amount on mainnet. You can always type any amount |
 | Send limit | A per-send USD cap on mainnet: $100 (default), $500, $2k, $10k or off. Turning it off needs a tick and a hold; sends over $1,000 still get a warning. Fees are per send, so one big send costs no more than a small one |
 | Burn | Its own BURN tab: coins, tokens and NFTs in one list. Solana tokens and NFTs are burned by the token program (supply goes down); burning all of one closes its account and returns ~0.002 SOL rent. SOL goes to the incinerator (`1nc1nerator…`), ETH, ERC-20 and ERC-721 to `0x…dEaD`, BTC into an `OP_RETURN` output that can never be spent. Needs the word BURN typed and a hold; the send limit doesn't apply because nothing can be taken by anyone |
-| Swaps (mainnet) | Solana: SOL ↔ Solana tokens via Jupiter. Ethereum, Base, BNB Chain and HyperEVM: the chain's coin ↔ its tokens via KyberSwap (same router address on all four). Each swap transaction is checked before you sign: Jupiter swaps may only call Jupiter, token and system programs; KyberSwap swaps must go to its known router; approvals are for the exact amount, never unlimited. Same-chain only, no bridges |
+| Swaps (mainnet) | Solana: SOL ↔ Solana tokens via Jupiter. Ethereum, Base, BNB Chain, HyperEVM, Robinhood Chain and Arc: the chain's coin ↔ its tokens via KyberSwap (same router address on all six). Ink has no in-app swaps: KyberSwap doesn't serve it. Each swap transaction is checked before you sign: Jupiter swaps may only call Jupiter, token and system programs; KyberSwap swaps must go to its known router; approvals are for the exact amount, never unlimited. Same-chain only, no bridges |
 | NFTs | Solana NFTs listed by themselves (DAS if your node has it, else on-chain metadata). Ethereum ERC-721 added by contract and id. Pictures are off until you turn them on, because they load from each NFT's server. Programmable and compressed NFTs are shown but can't be sent yet |
 | Websites | Pages can find Void as a Solana wallet (Wallet Standard) and an Ethereum wallet (EIP-1193, announced via EIP-6963). Every connect and signature opens an approval window. Solana transactions are simulated and show your balance changes; Ethereum transactions are simulated and decoded. Known drainer patterns (assigning your account away, changing a token account's owner) are blocked; approvals, permits and "approve all NFTs" get red warnings; a sign-in message for a different site is blocked. Disconnect sites under SET → connected sites |
 | Quantum vault | SOL and Solana tokens held behind one-time hash-based keys ([program/](program/README.md)), not behind your Solana address's curve key. One vault per wallet; every action signs once with key #n from your phrase and hands control to key #n+1. A signed action that didn't land can only be resent exactly as signed, even from another device. The door animates what's happening |
