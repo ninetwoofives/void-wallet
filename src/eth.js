@@ -38,6 +38,8 @@ const word = (hex) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 export const erc20 = {
   transfer: (to, amount) => '0xa9059cbb' + word(to) + word(BigInt(amount).toString(16)),
   balanceOf: (owner) => '0x70a08231' + word(owner),
+  approve: (spender, amount) => '0x095ea7b3' + word(spender) + word(BigInt(amount).toString(16)),
+  allowance: (owner, spender) => '0xdd62ed3e' + word(owner) + word(spender),
   symbol: '0x95d89b41', decimals: '0x313ce567',
   // symbol() returns a string, or bytes32 on some old tokens
   decodeString(hex) {
@@ -54,9 +56,75 @@ export const erc20 = {
   },
 };
 
-// personal_sign (EIP-191), used to bind the post-quantum key to this address
+// ---------- ERC-721 ----------
+export const erc721 = {
+  ownerOf: (id) => '0x6352211e' + word(BigInt(id).toString(16)),
+  tokenURI: (id) => '0xc87b56dd' + word(BigInt(id).toString(16)),
+  name: '0x06fdde03',
+  safeTransferFrom: (from, to, id) => '0x42842e0e' + word(from) + word(to) + word(BigInt(id).toString(16)),
+};
+
+// What a website's contract call does, for the approval screen.
+const MAX_HALF = 1n << 255n;
+export function decodeCall(data) {
+  if (!data || data === '0x') return { kind: 'plain' };
+  const sel = data.slice(0, 10).toLowerCase(), arg = (i) => data.slice(10 + 64 * i, 74 + 64 * i);
+  const addr = (i) => checksum('0x' + arg(i).slice(24)), num = (i) => BigInt('0x' + (arg(i) || '0'));
+  try {
+    if (sel === '0x095ea7b3' && data.length >= 138) { const amount = num(1); return { kind: 'approve', spender: addr(0), amount, unlimited: amount >= MAX_HALF }; }
+    if (sel === '0xa22cb465' && data.length >= 138) return { kind: 'approveAll', operator: addr(0), on: num(1) !== 0n };
+    if (sel === '0xa9059cbb' && data.length >= 138) return { kind: 'transfer', to: addr(0), amount: num(1) };
+    if (sel === '0x23b872dd' && data.length >= 202) return { kind: 'transferFrom', from: addr(0), to: addr(1), amount: num(2) };
+    if ((sel === '0x42842e0e' || sel === '0xb88d4fde') && data.length >= 202) return { kind: 'nftTransfer', from: addr(0), to: addr(1), id: num(2) };
+    if (sel === '0x39509351' || sel === '0xd505accf') return { kind: 'allowance+' };
+  } catch { /* fall through */ }
+  return { kind: 'call', selector: sel };
+}
+
+// ---------- EIP-712 typed data (eth_signTypedData_v4) ----------
+const DOMAIN_FIELDS = [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address'], ['salt', 'bytes32']];
+function typesOf(typed) {
+  const types = { ...typed.types };
+  if (!types.EIP712Domain) types.EIP712Domain = DOMAIN_FIELDS.filter(([k]) => typed.domain?.[k] !== undefined).map(([name, type]) => ({ name, type }));
+  return types;
+}
+function encodeType(primary, types) {
+  const deps = new Set();
+  const walk = (t) => { const base = t.replace(/(\[\d*\])+$/, ''); if (deps.has(base) || !types[base]) return; deps.add(base); types[base].forEach((f) => walk(f.type)); };
+  walk(primary); deps.delete(primary);
+  return [primary, ...[...deps].sort()].map((t) => `${t}(${types[t].map((f) => `${f.type} ${f.name}`).join(',')})`).join('');
+}
+const pad32 = (b) => { const o = new Uint8Array(32); o.set(b, 32 - b.length); return o; };
+const int256 = (v) => { let n = BigInt(v); if (n < 0n) n += 1n << 256n; return hexToBytes(n.toString(16).padStart(64, '0')); };
+const asBytes = (v) => { if (typeof v !== 'string') return Uint8Array.from(v); const h = v.replace(/^0x/, ''); return hexToBytes(h.length % 2 ? '0' + h : h); };
+function encodeValue(type, v, types) {
+  if (types[type]) return hashStruct(type, v, types);
+  const arr = type.match(/^(.*)\[(\d*)\]$/);
+  if (arr) { if (!Array.isArray(v)) throw new Error('expected array for ' + type); return keccak_256(concatBytes(...v.map((x) => encodeValue(arr[1], x, types)))); }
+  if (type === 'string') return keccak_256(utf8ToBytes(String(v)));
+  if (type === 'bytes') return keccak_256(asBytes(v));
+  if (type === 'bool') return int256(v === true || v === 'true' || v === 1 ? 1 : 0);
+  if (type === 'address') { if (!/^0x[0-9a-fA-F]{40}$/.test(v)) throw new Error('bad address ' + v); return pad32(hexToBytes(v.slice(2))); }
+  if (/^u?int\d*$/.test(type)) return int256(typeof v === 'number' ? BigInt(v) : v);
+  const bn = type.match(/^bytes(\d+)$/);
+  if (bn) { const b = asBytes(v), o = new Uint8Array(32); if (b.length > +bn[1]) throw new Error('too long for ' + type); o.set(b); return o; }
+  throw new Error('unknown type ' + type);
+}
+function hashStruct(type, v, types) {
+  return keccak_256(concatBytes(keccak_256(utf8ToBytes(encodeType(type, types))), ...types[type].map((f) => encodeValue(f.type, v?.[f.name], types))));
+}
+export function typedDataHash(typed) {
+  const types = typesOf(typed);
+  const parts = [Uint8Array.of(0x19, 1), hashStruct('EIP712Domain', typed.domain || {}, types)];
+  if (typed.primaryType !== 'EIP712Domain') parts.push(hashStruct(typed.primaryType, typed.message, types));
+  return keccak_256(concatBytes(...parts));
+}
+const rsv = (sig) => '0x' + bytesToHex(concatBytes(sig.slice(1), Uint8Array.of(27 + sig[0])));
+export const signTypedData = (priv, typed) => rsv(secp256k1.sign(typedDataHash(typed), priv, { prehash: false, format: 'recovered' }));
+
+// personal_sign (EIP-191). Takes text or raw bytes.
 export function personalSign(priv, message) {
-  const m = utf8ToBytes(message);
+  const m = typeof message === 'string' ? utf8ToBytes(message) : message;
   const sig = secp256k1.sign(keccak_256(concatBytes(utf8ToBytes(`\x19Ethereum Signed Message:\n${m.length}`), m)), priv, { prehash: false, format: 'recovered' });
   return '0x' + bytesToHex(concatBytes(sig.slice(1), Uint8Array.of(27 + sig[0])));
 }
@@ -90,5 +158,7 @@ export function ethRpc(url, fetchFn = (...a) => fetch(...a)) {
       return { sym: erc20.decodeString(s).replace(/[^\x20-\x7e]/g, '').slice(0, 11) || 'TOKEN', decimals };
     },
     receipt: (h) => call('eth_getTransactionReceipt', [h]),
+    allowance: async (token, owner, spender) => BigInt((await call('eth_call', [{ to: token, data: erc20.allowance(owner, spender) }, 'latest'])) || '0x0'),
+    code: (a) => call('eth_getCode', [a, 'latest']),
   };
 }

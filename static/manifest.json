@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Void Wallet",
   "short_name": "Void",
-  "version": "0.3.0",
-  "description": "Quantum-ready wallet for Solana, Ethereum and Bitcoin. Post-quantum keys, Argon2id vault, exposed-key shield.",
+  "version": "0.4.0",
+  "description": "Quantum-ready wallet for Solana, Ethereum and Bitcoin. Tokens, NFTs, swaps and website connection, with an approval for every signature.",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Void Wallet",
@@ -33,12 +33,43 @@
     "https://ethereum-sepolia-rpc.publicnode.com/*",
     "https://ethereum-rpc.publicnode.com/*",
     "https://mempool.space/*",
-    "https://api.coingecko.com/*"
+    "https://api.coingecko.com/*",
+    "https://lite-api.jup.ag/*",
+    "https://api.jup.ag/*",
+    "https://aggregator-api.kyberswap.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "inpage.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "minimum_chrome_version": "111"
 }

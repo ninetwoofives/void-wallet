@@ -76,6 +76,78 @@ export function sendInstructions(from, asset, to, amount) {
   return [ix.createAtaIdempotent(from, dst, to, asset.mint, prog), ix.transferChecked(src, asset.mint, dst, from, amount, asset.decimals, prog)];
 }
 
+// ---------- wire transactions from websites (legacy and v0) ----------
+export function readShortvec(b, o) { let n = 0, s = 0, x; do { x = b[o++]; n |= (x & 0x7f) << s; s += 7; } while (x & 0x80); return [n, o]; }
+export function parseTx(bytes) {
+  let [nSig, o] = readShortvec(bytes, 0);
+  const sigOff = o, msgOff = o + 64 * nSig;
+  if (nSig < 1 || nSig > 32 || msgOff >= bytes.length) throw new Error('not a solana transaction');
+  const msg = bytes.slice(msgOff);
+  let p = 0; const versioned = (msg[0] & 0x80) !== 0;
+  const version = versioned ? msg[p++] & 0x7f : 'legacy';
+  if (versioned && version !== 0) throw new Error('unsupported transaction version ' + version);
+  const header = { required: msg[p], roSigned: msg[p + 1], roUnsigned: msg[p + 2] }; p += 3;
+  if (header.required !== nSig) throw new Error('signature count does not match');
+  let nk; [nk, p] = readShortvec(msg, p);
+  const keys = []; for (let i = 0; i < nk; i++, p += 32) keys.push(base58.encode(msg.slice(p, p + 32)));
+  const blockhash = base58.encode(msg.slice(p, p + 32)); p += 32;
+  let ni; [ni, p] = readShortvec(msg, p);
+  const ixs = [];
+  for (let i = 0; i < ni; i++) {
+    const prog = msg[p++]; let na; [na, p] = readShortvec(msg, p);
+    const acc = Array.from(msg.slice(p, p + na)); p += na;
+    let nd; [nd, p] = readShortvec(msg, p);
+    ixs.push({ programIndex: prog, program: keys[prog] ?? null, accounts: acc.map((k) => keys[k] ?? null), data: msg.slice(p, p + nd) }); p += nd;
+  }
+  const lookups = [];
+  if (versioned) {
+    let nl; [nl, p] = readShortvec(msg, p);
+    for (let i = 0; i < nl; i++) {
+      const table = base58.encode(msg.slice(p, p + 32)); p += 32;
+      let w; [w, p] = readShortvec(msg, p); p += w; let r; [r, p] = readShortvec(msg, p); p += r;
+      lookups.push({ table, writable: w, readonly: r });
+    }
+  }
+  if (p !== msg.length) throw new Error('transaction has trailing bytes');
+  return { nSig, sigOff, msgOff, msg, version, header, keys, blockhash, ixs, lookups };
+}
+// Puts this wallet's signature in its slot. Other signers' slots are left as they are.
+export function signWireTx(bytes, priv) {
+  const t = parseTx(bytes), me = solAddress(priv), i = t.keys.indexOf(me);
+  if (i < 0 || i >= t.header.required) throw new Error('this wallet is not a signer of the transaction');
+  const sig = ed25519.sign(t.msg, priv), out = Uint8Array.from(bytes);
+  out.set(sig, t.sigOff + 64 * i);
+  return { tx: out, signature: sig, feePayer: t.keys[0] };
+}
+export const PROGRAM_NAMES = {
+  [PROGRAM.system]: 'system', [PROGRAM.token]: 'token', [PROGRAM.token2022]: 'token-2022', [PROGRAM.ata]: 'token account', [PROGRAM.budget]: 'compute budget',
+  MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr: 'memo', JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: 'jupiter',
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: 'orca', '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'raydium', CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: 'raydium clmm',
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: 'meteora', metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s: 'token metadata', Stake11111111111111111111111111111111111111: 'stake',
+  ComputeBudget111111111111111111111111111111: 'compute budget', AddressLookupTab1e1111111111111111111111111: 'lookup table',
+};
+// Reads what a website's transaction asks for and flags the patterns wallet drainers use.
+export function inspectTx(t, me) {
+  const programs = [...new Set(t.ixs.map((i) => (i.program ? PROGRAM_NAMES[i.program] || i.program.slice(0, 4) + '…' : 'lookup')))];
+  const block = [], warn = [];
+  for (const i of t.ixs) {
+    const d = i.data, mine = (k) => k === me;
+    if (i.program === PROGRAM.system && d.length >= 4) {
+      const n = new DataView(d.buffer, d.byteOffset).getUint32(0, true);
+      if ((n === 1 || n === 10) && mine(i.accounts[0])) block.push('hands your account to a program (assign)');
+    }
+    if ((i.program === PROGRAM.token || i.program === PROGRAM.token2022) && d.length) {
+      if (d[0] === 6 && mine(i.accounts[1])) block.push('gives away control of one of your token accounts');
+      if ((d[0] === 4 || d[0] === 13) && mine(i.accounts[d[0] === 4 ? 2 : 3])) warn.push('lets someone else spend your tokens (approve)');
+      if (d[0] === 9 && mine(i.accounts[2]) && i.accounts[1] !== me) warn.push('closes a token account and sends its rent elsewhere');
+    }
+  }
+  if (t.keys[0] !== me) warn.push('someone else pays the fee');
+  if (t.lookups.length) warn.push('uses lookup tables · some accounts not shown');
+  return { programs, block: [...new Set(block)], warn: [...new Set(warn)] };
+}
+export const tokenAmountOf = (data) => (data && data.length >= 72 ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
+
 export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
   let id = 0;
   const call = async (method, params = []) => {
@@ -94,6 +166,13 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
     status: async (sig) => (await call('getSignatureStatuses', [[sig]])).value[0],
     airdrop: (addr, lamports) => call('requestAirdrop', [addr, Number(lamports)]),
     genesis: () => call('getGenesisHash'),
+    // lamports + raw data for several accounts (null when missing)
+    multi: async (addrs) => (await call('getMultipleAccounts', [addrs, { encoding: 'base64', commitment: 'confirmed' }])).value.map((a) => (a ? { lamports: BigInt(a.lamports), data: base64.decode(a.data[0]), owner: a.owner } : null)),
+    // simulates a website's transaction and returns the listed accounts as they would be afterwards
+    simulateWith: async (tx, addrs) => {
+      const v = (await call('simulateTransaction', [base64.encode(tx), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed', accounts: { encoding: 'base64', addresses: addrs } }])).value;
+      return { ...v, after: (v.accounts || []).map((a) => (a ? { lamports: BigInt(a.lamports), data: base64.decode(a.data[0]) } : null)) };
+    },
     accountOwner: async (addr) => (await call('getAccountInfo', [addr, { encoding: 'base64', commitment: 'confirmed' }])).value?.owner ?? null,
     priorityFee: async () => {
       const r = await call('getRecentPrioritizationFees', []).catch(() => []);
@@ -106,7 +185,7 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
         const r = await call('getTokenAccountsByOwner', [owner, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
         for (const a of r.value) {
           const info = a.account.data.parsed.info;
-          out.push({ mint: info.mint, program: programId, decimals: info.tokenAmount.decimals, balance: BigInt(info.tokenAmount.amount), account: a.pubkey });
+          out.push({ mint: info.mint, program: programId, decimals: info.tokenAmount.decimals, balance: BigInt(info.tokenAmount.amount), account: a.pubkey, frozen: info.state === 'frozen' });
         }
       }
       return out;

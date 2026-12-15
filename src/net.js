@@ -21,13 +21,13 @@ export const NATIVE = {
   btc: { sym: 'BTC', decimals: 8, cg: 'bitcoin' },
 };
 export const KNOWN_SPL = {
-  test: { '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU': { sym: 'USDC', cg: 'usd-coin' } },
+  test: { '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU': { sym: 'USDC', cg: 'usd-coin', decimals: 6 } },
   main: {
-    EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { sym: 'USDC', cg: 'usd-coin' },
-    Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: { sym: 'USDT', cg: 'tether' },
-    So11111111111111111111111111111111111111112: { sym: 'wSOL', cg: 'solana' },
-    JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN: { sym: 'JUP', cg: 'jupiter-exchange-solana' },
-    DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263: { sym: 'BONK', cg: 'bonk' },
+    EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { sym: 'USDC', cg: 'usd-coin', decimals: 6 },
+    Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: { sym: 'USDT', cg: 'tether', decimals: 6 },
+    So11111111111111111111111111111111111111112: { sym: 'wSOL', cg: 'solana', decimals: 9 },
+    JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN: { sym: 'JUP', cg: 'jupiter-exchange-solana', decimals: 6 },
+    DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263: { sym: 'BONK', cg: 'bonk', decimals: 5 },
   },
 };
 export const KNOWN_ERC20 = {
@@ -39,4 +39,5 @@ export const KNOWN_ERC20 = {
   ],
 };
 export const PRICE_URL = (ids) => `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(',')}&vs_currencies=usd`;
-export const LIMITS = [100, 500, 2000];
+// per-send USD caps on mainnet; 0 = off
+export const LIMITS = [100, 500, 2000, 10000, 0];

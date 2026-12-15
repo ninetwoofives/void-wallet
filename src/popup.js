@@ -4,12 +4,14 @@ import * as S from './sol.js';
 import * as E from './eth.js';
 import * as Bt from './btc.js';
 import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, PRICE_URL, LIMITS } from './net.js';
+import * as NFT from './nft.js';
+import * as SW from './swap.js';
 import qrcode from 'qrcode-generator';
-import { base58 } from '@scure/base';
+import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -63,7 +65,7 @@ function makeWallet(mnemonic) {
   setEth(w);
   return w;
 }
-function setEth(w = W) { w.ethIndex = M().ethIndex; w.ethPriv = C.ethPriv(w.seed, w.ethIndex); w.eth = E.ethAddress(w.ethPriv); }
+function setEth(w = W) { w.ethIndex = M().ethIndex; w.ethPriv = C.ethPriv(w.seed, w.ethIndex); w.eth = E.ethAddress(w.ethPriv); publishPub(w); }
 const btcReceive = () => Bt.btcKey(W.seed, net(), 0, B.btc?.nextReceive ?? 0).address;
 
 async function startSession(key) {
@@ -77,7 +79,7 @@ async function touch() {
   await session.set('s', { key: C.bytesToHex(KEY), until: Date.now() + settings.lockMin * 60000 });
 }
 async function lock() {
-  KEY = null; W = null; B = { loading: false, assets: [] };
+  KEY = null; W = null; B = { loading: false, assets: [] }; NFTS = { at: 0, net: null, list: [], err: '' };
   await session.del('s');
 }
 
@@ -101,7 +103,7 @@ function render(html, a = {}) {
   const f = $('[autofocus]'); if (f) f.focus();
 }
 const top = (back, label, size = 28) => `<div class="top"><button type="button" class="lnk" data-go="${back}" aria-label="Back">[ &lt; ]</button><span class="sm">${label}</span>${size ? hole('idle', size) : '<span style="width:28px"></span>'}</div>`;
-const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['log', 'LOG'], ['shield', 'SHIELD'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
+const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['swap', 'SWAP'], ['nfts', 'NFTS'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 const err = (id = 'err') => `<div class="err" id="${id}" role="alert"></div>`;
 const setErr = (msg, id = 'err') => { const e = document.getElementById(id); if (e) e.textContent = msg || ''; };
 
@@ -326,7 +328,7 @@ const SCREENS = {
           const { secret, key } = await C.open(pw, vault);
           W = makeWallet(secret.mnemonic);
           await startSession(key);
-          setHole('bloom'); await sleep(800); go('home');
+          setHole('bloom'); await sleep(800); go(homeOr());
         } catch {
           setHole('glitch'); setErr('wrong password'); $('#pw').select();
           setTimeout(() => screen === 'lock' && setHole('dormant'), 1400);
@@ -419,16 +421,18 @@ const SCREENS = {
       <label class="f" for="to">TO</label><input class="in" id="to" spellcheck="false" placeholder="${ph}" value="${esc(keep.to)}" autofocus>
       <label class="f" for="amt" style="display:flex;justify-content:space-between"><span>AMOUNT · ${esc(a.sym)}</span><button type="button" class="lnk" data-act="max">bal ${a.balance == null ? '…' : fmtA(a, a.balance)} [ max ]</button></label>
       <input class="in" id="amt" inputmode="decimal" placeholder="0.0">
+      ${quickHtml(a)}
       <div class="xs mut" id="usdv" style="margin-top:6px;min-height:16px"></div>
       ${err()}
       <div class="grow"></div>
-      ${isMain() ? `<p class="xs mut" style="margin:0 0 8px">mainnet · limit ${usd(settings.limitUsd)} per send</p>` : ''}
+      ${isMain() ? `<p class="xs mut" style="margin:0 0 8px">mainnet · ${limitTxt()}</p>` : ''}
       <button class="btn">[ REVIEW ]</button>
     </form>`, {
       max() {
         if (a.balance == null) return;
         max = true; $('#amt').value = fmtA(a, a.balance, a.decimals); showUsd();
       },
+      quick(b) { max = false; $('#amt').value = fmtA(a, quickUnits(a, +b.dataset.v), a.decimals); showUsd(); },
       async submit() {
         setErr('');
         const to = $('#to').value.trim(), amount = C.parseUnits($('#amt').value, a.decimals);
@@ -458,7 +462,7 @@ const SCREENS = {
       [true, `network: ${N()[p.asset.chain].name}`],
     ];
     render(`<div class="scr">
-      ${top('send', 'REVIEW · ' + N().label, 0)}
+      ${top(p.back || 'send', 'REVIEW · ' + N().label, 0)}
       <div style="margin-top:2px">${hole(lookalike || firstTime ? 'quake' : 'idle', 104)}</div>
       <div style="text-align:center;margin-top:4px"><div style="font-size:24px;font-weight:500">${fmtA(p.asset, p.amount)} ${esc(p.asset.sym)}</div>
       <div class="xs mut" style="margin-top:2px">→ ${esc(short(p.to))} · fee ${fmtC(p.asset.chain, p.fee)} ${FEE_SYM[p.asset.chain]}${p.usd != null ? ' · ≈ ' + usd(p.usd) : ''}</div></div>
@@ -473,7 +477,7 @@ const SCREENS = {
           const id = await broadcast(p);
           if (!M().book.includes(p.to.toLowerCase())) M().book.push(p.to.toLowerCase());
           addLog({ kind: 'send', chain: p.asset.chain, amount: fmtA(p.asset, p.amount), sym: p.asset.sym, to: p.to, id });
-          B.at = null; if (p.asset.chain === 'btc') B.btcAt = null;
+          B.at = null; if (p.asset.chain === 'btc') B.btcAt = null; if (p.asset.nft) NFTS.at = 0;
           go('sent', { chain: p.asset.chain, id });
         } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
       },
@@ -514,7 +518,7 @@ const SCREENS = {
         : fix === 'btc' ? holdBtn('moveBtc', 'HOLD: MOVE EXPOSED BTC')
         : ex.ethExposed && !ethA?.balance ? `<button type="button" class="btn" data-act="fresh">[ USE A FRESH ETH ADDRESS ]</button>`
         : `<button type="button" class="btn" data-go="why" data-arg="shield">[ WHY THIS MATTERS ]</button>`}
-    </div>${nav('shield')}`, {
+    </div>${nav('')}`, {
       async moveEth() {
         setHole('swallow'); setErr('');
         try { const id = await moveEth(); go('sent', { chain: 'eth', id }); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
@@ -543,10 +547,12 @@ const SCREENS = {
       <div class="top"><span class="mini">SET</span>${hole('idle', 28)}</div>
       <div class="list" style="margin-top:8px">
         ${item('net', 'network', '', `<span class="${isMain() ? 'red' : ''}">${N().label}</span> &gt;`)}
-        <div class="li"><span style="flex:1">send limit <span class="xs mut">mainnet</span></span><span class="seg" style="width:170px">${LIMITS.map((m) => `<button type="button" data-act="limit" data-m="${m}" class="${settings.limitUsd === m ? 'on' : ''}">$${m}</button>`).join('')}</span></div>
+        <div class="li"><span style="flex:1">send limit <span class="xs mut">mainnet</span></span><span class="seg" style="width:214px">${LIMITS.map((m) => `<button type="button" data-act="limit" data-m="${m}" class="${settings.limitUsd === m ? 'on' : ''}" style="font-size:10px">${limitLabel(m)}</button>`).join('')}</span></div>
         ${item('gate', 'recovery phrase', 'data-arg="phraseView"')}
         ${item('gate', 'backup shards · 2 of 3', 'data-arg="shards"')}
         ${item('tokens', 'ethereum tokens')}
+        ${item('sites', 'connected sites')}
+        ${item('swapcfg', 'swap settings')}
         ${item('pq', 'quantum identity')}
         ${item('rpc', 'own node')}
         ${item('lab', 'void lab · 20 animations')}
@@ -557,7 +563,11 @@ const SCREENS = {
       <p class="xs mut" style="margin:12px 0 0">v${VERSION} · no account, no tracking</p>
     </div>${nav('settings')}`, {
       async lockMin(b) { settings.lockMin = +b.dataset.m; await local.set('settings', settings); lastTouch = 0; await touch(); go('settings'); },
-      async limit(b) { settings.limitUsd = +b.dataset.m; await local.set('settings', settings); go('settings'); toast('limit ' + usd(settings.limitUsd)); },
+      async limit(b) {
+        const m = +b.dataset.m;
+        if (m === 0) return settings.limitUsd === 0 ? null : go('limitOff');
+        settings.limitUsd = m; await local.set('settings', settings); go('settings'); toast('limit ' + usd(m));
+      },
     });
   },
 
@@ -570,7 +580,7 @@ const SCREENS = {
       <div class="checks" style="margin-top:12px">
         <div class="bad"><b>!</b><span>real money. a bug can lose it.</span></div>
         <div class="bad"><b>!</b><span>not audited yet. start small.</span></div>
-        <div><b>ok</b><span class="mut">send limit ${usd(settings.limitUsd)} per send (settings)</span></div>
+        <div><b>ok</b><span class="mut">${limitTxt()} (settings)</span></div>
         <div><b>ok</b><span class="mut">every send is simulated before you sign</span></div>
         <div><b>ok</b><span class="mut">keys never leave this device</span></div>
       </div>
@@ -738,7 +748,7 @@ const SCREENS = {
 async function wipe() {
   setHole('collapse');
   await lock();
-  await local.del('vault'); await local.del('meta');
+  await local.del('vault'); await local.del('meta'); await local.del('pub'); await local.del('sites');
   vault = null; meta = null; F = null;
   settings.net = 'test'; await local.set('settings', settings);
   await sleep(700); go('welcome');
@@ -791,7 +801,7 @@ async function refresh(force) {
   const val = (k) => (r[k].status === 'fulfilled' ? r[k].value : undefined);
   const old = (id) => assetById(id)?.balance ?? null;
   const btcScan = val('btc') ?? B.btc;
-  const splAssets = (val('spl') || []).filter((t) => t.account === S.ataOf(W.sol, t.mint, t.program) && (t.balance > 0n || KNOWN_SPL[n][t.mint])).map((t) => {
+  const splAssets = (val('spl') || []).filter((t) => t.account === S.ataOf(W.sol, t.mint, t.program) && (t.balance > 0n || KNOWN_SPL[n][t.mint]) && !(t.decimals === 0 && t.balance === 1n && !KNOWN_SPL[n][t.mint])).map((t) => { // NFTs live on their own tab
     const k = KNOWN_SPL[n][t.mint];
     return { id: 'spl:' + t.mint, chain: 'sol', kind: 'spl', sym: k?.sym || t.mint.slice(0, 4) + '…', unknown: !k, cg: k?.cg, decimals: t.decimals, balance: t.balance, mint: t.mint, program: t.program };
   });
@@ -819,11 +829,8 @@ async function plan(a, to, amount, max) {
   if (isMain()) {
     const v = usdOf(a, p.amount);
     p.usd = v;
-    if (a.cg) {
-      if (v == null) { p.checks.push([false, 'no price, so the limit can\'t be checked']); p.block ||= 'NO PRICE · TRY AGAIN'; }
-      else if (v > settings.limitUsd) { p.checks.push([false, `${usd(v)} is over your ${usd(settings.limitUsd)} limit`]); p.block ||= `OVER ${usd(settings.limitUsd)} LIMIT`; }
-      else p.checks.push([true, `${usd(v)} · under ${usd(settings.limitUsd)} limit`]);
-    } else p.checks.push([false, 'unknown token · no price, no limit']);
+    if (a.cg) p.block ||= limitCheck(p.checks, v, false);
+    else p.checks.push([false, a.nft ? 'nft · no price, limit not applied' : 'unknown token · no price, no limit']);
   }
   return p;
 }
@@ -871,8 +878,9 @@ async function planEth(a, to, amount, max) {
   const [cid, f, bal] = await Promise.all([r.chainId(), r.fees(), r.balance(W.eth)]);
   if (cid !== N().eth.chainId) throw new Error(`node is not ${N().eth.name}`);
   checks.push([true, `chain id ${cid}`]);
-  const tok = a.kind === 'erc20';
-  const call = tok ? { from: W.eth, to: a.contract, value: 0n, data: E.erc20.transfer(to, amount) } : { from: W.eth, to, value: max ? 0n : amount, data: '0x' };
+  const tok = a.kind !== 'native';
+  const data = a.kind === 'erc20' ? E.erc20.transfer(to, amount) : a.kind === 'erc721' ? E.erc721.safeTransferFrom(W.eth, to, a.tokenId) : '0x';
+  const call = tok ? { from: W.eth, to: a.contract, value: 0n, data } : { from: W.eth, to, value: max ? 0n : amount, data: '0x' };
   let gas;
   try { gas = await r.estimateGas(call); checks.push([true, 'simulated ok']); }
   catch (e) { gas = tok ? 80000n : 21000n; checks.push([false, 'simulation: ' + e.message.slice(0, 80)]); block = 'SIMULATION FAILED'; }
@@ -884,7 +892,7 @@ async function planEth(a, to, amount, max) {
   if (tok && fee > bal) { checks.push([false, 'not enough ETH for gas']); block ||= 'NEED ETH FOR GAS'; }
   if (amount <= 0n) block ||= 'NOTHING LEFT AFTER FEE';
   checks.push([true, `max fee ${fmtC('eth', fee, 6)} ETH`]);
-  return { asset: a, to, amount, fee, gas, fees: f, txTo: call.to, value: tok ? 0n : amount, data: tok ? E.erc20.transfer(to, amount) : '0x', checks, block };
+  return { asset: a, to, amount, fee, gas, fees: f, txTo: call.to, value: tok ? 0n : amount, data, checks, block };
 }
 
 async function btcUtxos() {
@@ -1022,6 +1030,558 @@ function bindingProof() {
   };
 }
 
+// ================= websites (approval window), swaps, NFTs =================
+const REQ = new URLSearchParams(location.search).get('req');
+// quick amounts in dollars, under the amount box (mainnet, where coins have a price)
+const QUICK = [5, 20, 100, 500, 2000, 10000];
+function quickHtml(a) {
+  const p = a.cg && B.px?.[a.cg];
+  if (!isMain() || p == null) return '';
+  const have = a.balance == null ? 0 : (Number(a.balance) / 10 ** a.decimals) * p;
+  return `<div class="quick">${QUICK.map((v) => `<button type="button" data-act="quick" data-v="${v}" ${v > have ? 'disabled' : ''}>$${v >= 1000 ? v / 1000 + 'k' : v}</button>`).join('')}</div>`;
+}
+function quickUnits(a, dollars) {
+  const p = B.px[a.cg], d = Math.min(a.decimals, 9);
+  return BigInt(Math.floor((dollars / p) * 10 ** d)) * 10n ** BigInt(a.decimals - d);
+}
+const limitLabel = (m) => (m === 0 ? 'off' : m >= 1000 ? `$${m / 1000}k` : `$${m}`);
+const limitTxt = () => (settings.limitUsd ? `limit ${usd(settings.limitUsd)} per send` : 'no send limit');
+const homeOr = () => (REQ ? 'approve' : 'home');
+const hostOf = (o) => { try { return new URL(o).host; } catch { return String(o); } };
+const REJECT = { code: 4001, message: 'User rejected the request.' };
+let REQ_Q = null;
+let NFTS = { at: 0, net: null, list: [], err: '' };
+const NFT_META = new Map();
+
+// The addresses websites may be shown once connected. Not secret; kept so the background can answer without keys.
+async function publishPub(w = W) {
+  if (!w || !ext || !meta) return;
+  const pub = {};
+  for (const n of ['test', 'main']) pub[n] = { sol: w.sol, eth: n === net() && w.eth ? w.eth : E.ethAddress(C.ethPriv(w.seed, meta[n]?.ethIndex || 0)) };
+  if (JSON.stringify(await local.get('pub')) !== JSON.stringify(pub)) await local.set('pub', pub);
+}
+async function answer(result, error) {
+  try { await chrome.runtime.sendMessage({ type: 'answer', id: REQ, result: result ?? null, error }); } catch { /* window closing */ }
+  setTimeout(() => window.close(), 60);
+}
+function noWallet() {
+  render(`<div class="scr c"><div class="grow"></div>${hole('dormant', 150)}<h1 style="margin-top:22px"><b>&gt;</b> no wallet yet</h1><p class="mut" style="margin:8px 0 0">open void from the toolbar to create one.</p><div class="grow"></div><button type="button" class="btn" data-act="no">[ CLOSE ]</button></div>`, { no: () => answer(null, REJECT) });
+}
+function readable(bytes) {
+  try { const s = new TextDecoder('utf-8', { fatal: true }).decode(bytes); return /^[^\p{Cc}\p{Cf}]*$/u.test(s.replace(/[\n\r\t]/g, '')) ? s : null; } catch { return null; }
+}
+function limitCheck(checks, usdOut, unpriced) {
+  if (!isMain()) return '';
+  if (unpriced) checks.push([false, 'moves a token with no price · limit not checked for it']);
+  if (!settings.limitUsd) {
+    if (usdOut == null) checks.push([false, 'no price · value unknown']);
+    else if (usdOut >= 1000) checks.push([false, `${usd(usdOut)} · large send, double-check everything`]);
+    else if (usdOut > 0) checks.push([true, `${usd(usdOut)} · no send limit`]);
+    return '';
+  }
+  if (usdOut == null) { checks.push([false, 'no price, so the limit can\'t be checked']); return 'NO PRICE · TRY AGAIN'; }
+  if (usdOut > settings.limitUsd) { checks.push([false, `${usd(usdOut)} out is over your ${usd(settings.limitUsd)} limit`]); return `OVER ${usd(settings.limitUsd)} LIMIT`; }
+  if (usdOut > 0) checks.push([true, `${usd(usdOut)} out · under ${usd(settings.limitUsd)} limit`]);
+  return '';
+}
+const checksHtml = (checks) => `<div class="checks" style="margin-top:12px">${checks.map(([ok, t]) => `<div class="${ok ? '' : 'bad'}"><b>${ok ? 'ok' : '!'}</b><span class="${ok ? 'mut' : ''}">${esc(t)}</span></div>`).join('')}</div>`;
+const deltaHtml = (rows) => (rows.length
+  ? `<div class="list" style="margin-top:10px">${rows.map((x) => `<div class="li"><span class="k">${esc(x.sym)}</span><span class="v ${x.unknown ? 'red' : ''}">${x.unknown ? 'unknown token' : x.d < 0n ? 'out' : 'in'}</span><span class="${x.d < 0n ? 'red' : ''}">${x.d > 0n ? '+' : '−'}${C.formatUnits(x.d < 0n ? -x.d : x.d, x.decimals, 6)}</span></div>`).join('')}</div>`
+  : `<p class="xs mut" style="margin:10px 0 0;text-align:center">no change to your balances seen</p>`);
+
+// Simulates transactions against the node and reports what they do to this wallet's SOL and token balances.
+async function solPreview(txs) {
+  const r = R.sol(), n = net();
+  const toks = await r.tokens(W.sol).catch(() => []);
+  const watch = new Map([[W.sol, { kind: 'sol' }]]);
+  for (const t of toks) watch.set(t.account, { kind: 'tok', mint: t.mint, decimals: t.decimals });
+  for (const [m, k] of Object.entries(KNOWN_SPL[n])) { const a = S.ataOf(W.sol, m); if (!watch.has(a)) watch.set(a, { kind: 'tok', mint: m, decimals: k.decimals }); }
+  const addrs = [...watch.keys()].slice(0, 40);
+  const pre = await r.multi(addrs);
+  const delta = new Map(), errs = []; let units = 0;
+  for (const tx of txs) {
+    const sim = await r.simulateWith(tx, addrs);
+    if (sim.err) { errs.push(simError(sim)); continue; }
+    units += sim.unitsConsumed || 0;
+    addrs.forEach((a, i) => {
+      const w = watch.get(a), b = pre[i], c = sim.after[i];
+      const d = w.kind === 'sol' ? (c?.lamports ?? 0n) - (b?.lamports ?? 0n) : S.tokenAmountOf(c?.data) - S.tokenAmountOf(b?.data);
+      if (d !== 0n) { const k = w.kind === 'sol' ? 'sol' : w.mint; delta.set(k, (delta.get(k) || 0n) + d); }
+    });
+  }
+  const rows = [...delta.entries()].filter(([, d]) => d !== 0n).map(([k, d]) => {
+    if (k === 'sol') return { sym: 'SOL', d, decimals: 9, cg: 'solana' };
+    const known = KNOWN_SPL[n][k], t = toks.find((x) => x.mint === k);
+    return { sym: known?.sym || short(k), d, decimals: t?.decimals ?? known?.decimals ?? 0, cg: known?.cg, unknown: !known };
+  });
+  let usdOut = 0, unpriced = false;
+  for (const x of rows) {
+    if (x.d >= 0n) continue;
+    const p = x.cg ? B.px?.[x.cg] : undefined;
+    if (!x.cg) unpriced = true;
+    else if (p == null) usdOut = null;
+    else if (usdOut != null) usdOut += (Number(-x.d) / 10 ** x.decimals) * p;
+  }
+  return { rows, errs, units, usdOut, unpriced };
+}
+
+function approveView(q, v) {
+  render(`<div class="scr">
+    <div class="top"><span class="sm">${esc(v.title)}</span><span class="xs ${isMain() ? 'red' : 'mut'}">${N().label}</span></div>
+    <div style="margin-top:2px">${hole(v.mode || 'lens', 88)}</div>
+    <div style="text-align:center;margin-top:2px"><div class="site">${esc(hostOf(q.origin))}</div>${v.head ? `<div style="font-size:19px;font-weight:500;margin-top:6px">${esc(v.head)}</div>` : ''}${v.sub ? `<div class="xs mut" style="margin-top:2px">${esc(v.sub)}</div>` : ''}</div>
+    ${v.body || ''}
+    ${checksHtml(v.checks)}
+    ${err()}
+    <div class="grow"></div>
+    <div class="rowx" style="margin-top:10px"><button type="button" class="btn" data-act="no">[ REJECT ]</button>${v.block ? `<button type="button" class="btn" disabled>[ ${esc(v.block)} ]</button>` : v.hold ? holdBtn('yes', v.label) : `<button type="button" class="btn hot" data-act="yes">[ ${esc(v.label)} ]</button>`}</div>
+  </div>`, {
+    no() { setHole('collapse'); answer(null, REJECT); },
+    async yes() {
+      setHole('swallow'); setErr('');
+      try { const r = await v.approve(); setHole('nova'); await sleep(450); answer(r); }
+      catch (e) { setHole('glitch'); setErr(String(e.message || e).slice(0, 140)); }
+    },
+  });
+}
+
+const APPROVE = {
+  async connect(q) {
+    const sol = q.chain === 'sol', addr = sol ? W.sol : W.eth;
+    return {
+      title: 'CONNECT', mode: 'lens', head: 'wants to connect', sub: `${sol ? 'solana' : 'ethereum'} · ${short(addr)}`,
+      checks: [[true, `sees your ${sol ? 'solana' : 'ethereum'} address`], [true, 'has to ask you before every signature'], [true, 'can\'t move anything by itself']],
+      label: 'CONNECT', approve: async () => { await publishPub(W); return true; },
+    };
+  },
+  async solTx(q) {
+    const txs = q.params.txs.map((x) => base64.decode(x));
+    const parsed = txs.map((t) => S.parseTx(t)), checks = []; let block = '';
+    if (parsed.some((t) => !t.keys.slice(0, t.header.required).includes(W.sol))) { block = 'NOT YOUR TRANSACTION'; checks.push([false, 'this wallet is not a signer']); }
+    const ins = parsed.map((t) => S.inspectTx(t, W.sol));
+    for (const x of ins) { x.block.forEach((b) => checks.push([false, b])); x.warn.forEach((w) => checks.push([false, w])); if (x.block.length) block ||= 'UNSAFE · BLOCKED'; }
+    if (isMain()) B.px = await prices().catch(() => B.px ?? null);
+    const pv = await solPreview(txs);
+    if (pv.errs.length) { checks.push([false, 'simulation: ' + pv.errs[0]]); if (q.params.send) block ||= 'SIMULATION FAILED'; }
+    else checks.push([true, `simulated · ${pv.units} compute units`]);
+    checks.push([true, 'programs: ' + [...new Set(ins.flatMap((x) => x.programs))].join(', ')]);
+    block ||= limitCheck(checks, pv.usdOut, pv.unpriced);
+    return {
+      title: q.params.send ? 'SIGN + SEND' : 'SIGN', mode: block ? 'quake' : 'scan', head: txs.length > 1 ? `${txs.length} transactions` : 'transaction',
+      sub: q.params.send ? 'void signs and sends' : 'void signs · the site sends', body: deltaHtml(pv.rows), checks, block, hold: true,
+      label: isMain() ? 'HOLD TO SIGN · REAL' : 'HOLD TO SIGN',
+      approve: async () => {
+        const r = R.sol(), out = [];
+        for (const bytes of txs) {
+          const { tx, signature } = S.signWireTx(bytes, W.solPriv);
+          if (q.params.send) { await r.send(tx); addLog({ kind: 'dapp', chain: 'sol', amount: hostOf(q.origin), sym: '', id: base58.encode(signature) }); out.push(base64.encode(signature)); }
+          else out.push(base64.encode(tx));
+        }
+        return out;
+      },
+    };
+  },
+  async solMsg(q) {
+    const msgs = q.params.msgs.map((x) => base64.decode(x));
+    const checks = [[true, 'moves nothing · proves you own this address']]; let block = '';
+    const shown = msgs.map((m) => { const s = readable(m); if (s == null) checks.push([false, 'not readable text · only sign if you trust this site']); return s ?? '0x' + C.bytesToHex(m).slice(0, 300); });
+    // a "message" that is really a transaction would let a site get a transaction signed without the review
+    const looksLikeTx = msgs.some((m) => { try { S.parseTx(Uint8Array.from([1, ...new Uint8Array(64), ...m])); return true; } catch { return false; } });
+    if (looksLikeTx) { checks.push([false, 'this message is a transaction in disguise']); block = 'LOOKS LIKE A TRANSACTION'; }
+    return {
+      title: 'SIGN MESSAGE', mode: block ? 'quake' : 'lens', head: 'sign a message', body: `<pre class="msg">${esc(shown.join('\n\n'))}</pre>`, checks, block, hold: true, label: 'HOLD TO SIGN',
+      approve: async () => msgs.map((m) => base64.encode(ed25519.sign(m, W.solPriv))),
+    };
+  },
+  async ethSign(q) {
+    const raw = q.params.message;
+    const bytes = /^0x([0-9a-fA-F]{2})*$/.test(raw) ? C.hexToBytes(raw.slice(2)) : new TextEncoder().encode(raw);
+    const text = readable(bytes), checks = [[true, 'moves nothing · proves you own this address']]; let block = '';
+    if (text == null) checks.push([false, 'not readable text · only sign if you trust this site']);
+    const siwe = text?.match(/^(\S+) wants you to sign in with your Ethereum account/);
+    if (siwe) { const ok = siwe[1] === hostOf(q.origin); checks.push([ok, ok ? 'sign-in for this site' : `sign-in for ${siwe[1]}, not this site`]); if (!ok) block = 'WRONG SITE'; }
+    return {
+      title: 'SIGN MESSAGE', mode: block ? 'quake' : 'lens', head: siwe ? 'sign in' : 'sign a message', body: `<pre class="msg">${esc(text ?? raw.slice(0, 300))}</pre>`, checks, block, hold: true, label: 'HOLD TO SIGN',
+      approve: async () => E.personalSign(W.ethPriv, bytes),
+    };
+  },
+  async ethTyped(q) {
+    let typed;
+    try { typed = JSON.parse(q.params.typed); E.typedDataHash(typed); }
+    catch (e) { return { title: 'SIGN DATA', mode: 'glitch', head: 'can\'t read this', checks: [[false, String(e.message).slice(0, 80)]], block: 'UNREADABLE', approve() {} }; }
+    const d = typed.domain || {}, m = typed.message || {}, checks = []; let block = '';
+    try { if (d.chainId != null && BigInt(d.chainId) !== N().eth.chainId) { block = 'WRONG CHAIN'; checks.push([false, `for chain ${d.chainId}, you're on ${N().eth.name}`]); } } catch { block = 'WRONG CHAIN'; }
+    if (/permit/i.test(String(typed.primaryType))) {
+      const spender = String(m.spender || m.details?.spender || '');
+      let unlimited = false; try { const amt = m.value ?? m.amount ?? m.details?.amount ?? m.permitted?.amount; unlimited = amt != null && BigInt(amt) >= (1n << 160n) - 1n; } catch { /* not a number */ }
+      checks.push([false, `${unlimited ? 'UNLIMITED · ' : ''}lets ${spender ? short(spender) : 'someone'} spend your tokens`]);
+    }
+    checks.push([true, `${typed.primaryType} · ${d.name || 'unnamed'}${d.verifyingContract ? ' · ' + short(String(d.verifyingContract)) : ''}`]);
+    return {
+      title: 'SIGN DATA', mode: block || checks.some(([ok]) => !ok) ? 'quake' : 'lens', head: String(typed.primaryType), sub: String(d.name || ''),
+      body: `<pre class="msg">${esc(JSON.stringify(m, null, 1).slice(0, 1500))}</pre>`, checks, block, hold: true, label: 'HOLD TO SIGN',
+      approve: async () => E.signTypedData(W.ethPriv, typed),
+    };
+  },
+  async ethTx(q) {
+    const t = q.params.tx, r = R.eth(), checks = []; let block = '';
+    if (!E.validEthAddress(t.to)) throw new Error('bad address');
+    const to = E.checksum(t.to), value = BigInt(t.value || 0), data = t.data || '0x';
+    const [cid, f, bal] = await Promise.all([r.chainId(), r.fees(), r.balance(W.eth)]);
+    if (cid !== N().eth.chainId) throw new Error(`node is not ${N().eth.name}`);
+    if (isMain()) B.px = await prices().catch(() => B.px ?? null);
+    const c = E.decodeCall(data);
+    const tok = [...KNOWN_ERC20[net()], ...(settings.tokens[net()] || [])].find((x) => x.addr === to.toLowerCase());
+    let usdOut = value > 0n ? (B.px?.ethereum != null ? (Number(value) / 1e18) * B.px.ethereum : null) : 0, unpriced = false;
+    if (c.kind === 'approve') checks.push([false, `${c.unlimited ? 'UNLIMITED · ' : ''}lets ${short(c.spender)} spend your ${tok?.sym || 'tokens'}`]);
+    else if (c.kind === 'approveAll' && c.on) checks.push([false, `gives ${short(c.operator)} ALL your nfts in this collection`]);
+    else if (c.kind === 'transfer') {
+      checks.push([true, `sends ${tok ? C.formatUnits(c.amount, tok.decimals, 6) + ' ' + tok.sym : 'tokens'} to ${short(c.to)}`]);
+      if (tok?.cg && B.px?.[tok.cg] != null) { if (usdOut != null) usdOut += (Number(c.amount) / 10 ** tok.decimals) * B.px[tok.cg]; } else if (tok?.cg) usdOut = null; else unpriced = true;
+    } else if (c.kind === 'call') checks.push([true, `contract call ${c.selector}`]);
+    let gas = 0n;
+    try { gas = ((await r.estimateGas({ from: W.eth, to, value, data })) * 12n) / 10n; if (t.gas && BigInt(t.gas) > gas) gas = BigInt(t.gas); checks.push([true, 'simulated ok']); }
+    catch (e) { checks.push([false, 'simulation: ' + e.message.slice(0, 80)]); block = 'SIMULATION FAILED'; }
+    const fee = gas * f.maxFeePerGas;
+    if (value + fee > bal) block ||= 'NOT ENOUGH ETH';
+    checks.push([true, `max fee ${fmtC('eth', fee, 6)} ETH`]);
+    block ||= limitCheck(checks, usdOut, unpriced);
+    return {
+      title: 'TRANSACTION', mode: block || c.unlimited || c.kind === 'approveAll' ? 'quake' : 'scan',
+      head: value > 0n ? `${fmtC('eth', value, 6)} ETH` : c.kind === 'approve' ? 'token approval' : c.kind === 'approveAll' ? 'nft approval' : 'contract call',
+      sub: '→ ' + short(to), checks, block, hold: true, label: isMain() ? 'HOLD TO SIGN · REAL' : 'HOLD TO SIGN',
+      approve: async () => {
+        const nonce = await r.nonce(W.eth, 'pending');
+        const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce, ...f, gas, to, value, data });
+        const id = (await r.send(raw)) || hash;
+        addLog({ kind: 'dapp', chain: 'eth', amount: hostOf(q.origin), sym: '', id });
+        return id;
+      },
+    };
+  },
+};
+
+// ---------- swaps ----------
+function swapList(chain) {
+  const n = net(), bal = (id) => assetById(id)?.balance ?? 0n;
+  if (chain === 'sol') {
+    const list = [{ id: 'sol', sym: 'SOL', mint: SW.WSOL, decimals: 9, cg: 'solana' }];
+    for (const [m, k] of Object.entries(KNOWN_SPL[n])) if (m !== SW.WSOL) list.push({ id: 'spl:' + m, sym: k.sym, mint: m, decimals: k.decimals, cg: k.cg });
+    for (const a of B.assets) if (a.kind === 'spl' && a.mint !== SW.WSOL && !list.some((x) => x.id === a.id)) list.push({ id: a.id, sym: a.sym, mint: a.mint, decimals: a.decimals, cg: a.cg, unknown: a.unknown });
+    return list.map((x) => ({ ...x, chain, balance: bal(x.id) }));
+  }
+  const list = [{ id: 'eth', sym: 'ETH', addr: SW.ETH_NATIVE, decimals: 18, cg: 'ethereum' }];
+  for (const t of [...KNOWN_ERC20[n], ...(settings.tokens[n] || [])]) list.push({ id: 'erc20:' + t.addr, sym: t.sym, addr: E.checksum(t.addr), decimals: t.decimals, cg: t.cg, unknown: !t.cg });
+  return list.map((x) => ({ ...x, chain, balance: bal(x.id) }));
+}
+async function planSwap(from, to, amount) {
+  const checks = [], slip = settings.slip; let block = '';
+  if (isMain()) B.px = await prices().catch(() => B.px ?? null);
+  const usdIn = from.cg && B.px?.[from.cg] != null ? (Number(amount) / 10 ** from.decimals) * B.px[from.cg] : null;
+  if (to.unknown) checks.push([false, 'buying an unknown token · check the address']);
+  let p;
+  if (from.chain === 'sol') {
+    const jup = SW.jupiter(settings.jupKey);
+    const q = await jup.quote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps: slip });
+    const tx = await jup.transaction(q, W.sol);
+    const t = S.parseTx(tx), ins = S.inspectTx(t, W.sol);
+    const allowed = new Set([S.PROGRAM.budget, S.PROGRAM.ata, S.PROGRAM.system, S.PROGRAM.token, S.PROGRAM.token2022, SW.JUP_PROGRAM]);
+    if (t.ixs.some((i) => !allowed.has(i.program)) || !t.ixs.some((i) => i.program === SW.JUP_PROGRAM) || ins.block.length || t.keys[0] !== W.sol) {
+      block = 'UNEXPECTED TRANSACTION'; checks.push([false, 'the swap service sent something other than a jupiter swap']);
+    } else checks.push([true, 'jupiter program only']);
+    const pv = await solPreview([tx]);
+    if (pv.errs.length) { block ||= 'SIMULATION FAILED'; checks.push([false, 'simulation: ' + pv.errs[0]]); }
+    else checks.push([true, `simulated · ${pv.units} compute units`]);
+    p = { chain: 'sol', q, tx, rows: pv.rows };
+  } else {
+    const k = SW.kyber(), r = R.eth();
+    if ((await r.chainId()) !== N().eth.chainId) throw new Error(`node is not ${N().eth.name}`);
+    const q = await k.quote({ tokenIn: from.addr, tokenOut: to.addr, amount });
+    const b = await k.transaction(q, W.eth, slip);
+    if (b.to.toLowerCase() !== SW.KYBER_ROUTER.toLowerCase()) { block = 'UNKNOWN ROUTER'; checks.push([false, 'the swap router is not kyberswap\'s']); }
+    else checks.push([true, 'kyberswap router ' + short(b.to)]);
+    if (b.value !== (from.id === 'eth' ? amount : 0n)) { block ||= 'AMOUNT MISMATCH'; checks.push([false, 'the swap would take a different amount']); }
+    const [f, bal] = await Promise.all([r.fees(), r.balance(W.eth)]);
+    const approvals = [];
+    let approveGas = 0n;
+    if (from.id !== 'eth') {
+      const allow = await r.allowance(from.addr, W.eth, b.to);
+      if (allow < amount) {
+        if (allow > 0n && from.sym === 'USDT') approvals.push(0n); // USDT needs a reset to 0 first
+        approvals.push(amount);
+        approveGas = ((await r.estimateGas({ from: W.eth, to: from.addr, data: E.erc20.approve(b.to, amount) }).catch(() => 60000n)) * 13n) / 10n;
+        checks.push([true, `approves exactly ${fmtA(from, amount)} ${from.sym}, not unlimited`]);
+      }
+    }
+    let gas = 0n;
+    if (!approvals.length) {
+      try { gas = ((await r.estimateGas({ from: W.eth, to: b.to, value: b.value, data: b.data })) * 12n) / 10n; checks.push([true, 'simulated ok']); }
+      catch (e) { block ||= 'SIMULATION FAILED'; checks.push([false, 'simulation: ' + e.message.slice(0, 80)]); }
+    } else { gas = ((b.gas > 0n ? b.gas : 250000n) * 13n) / 10n; checks.push([false, 'swap is simulated by kyberswap only, until the approval lands']); }
+    const fee = (gas + approveGas * BigInt(approvals.length)) * f.maxFeePerGas;
+    if (b.value + fee > bal) block ||= 'NOT ENOUGH ETH';
+    checks.push([true, `max fee ${fmtC('eth', fee, 6)} ETH`]);
+    p = { chain: 'eth', q: { ...q, outAmount: b.outAmount, minOut: (b.outAmount * BigInt(10000 - slip)) / 10000n }, b, gas, f, approvals, approveGas };
+  }
+  if (p.q.impact > 15) { block ||= 'PRICE IMPACT TOO HIGH'; checks.push([false, `price impact ${p.q.impact.toFixed(1)}%`]); }
+  else if (p.q.impact > 3) checks.push([false, `price impact ${p.q.impact.toFixed(1)}%`]);
+  if (from.cg) block ||= limitCheck(checks, usdIn, false);
+  else checks.push([false, 'selling a token with no price · limit not checked']);
+  return { ...p, from, to, amount, usdIn, checks, block, at: Date.now() };
+}
+async function doSwap(p) {
+  if (p.chain === 'sol') {
+    const { tx, signature } = S.signWireTx(p.tx, W.solPriv);
+    await R.sol().send(tx);
+    return base58.encode(signature);
+  }
+  const r = R.eth(), cid = N().eth.chainId;
+  let nonce = await r.nonce(W.eth, 'pending');
+  for (const amt of p.approvals) {
+    const { raw } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...p.f, gas: p.approveGas, to: p.from.addr, value: 0n, data: E.erc20.approve(p.b.to, amt) });
+    await r.send(raw);
+  }
+  const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...p.f, gas: p.gas, to: p.b.to, value: p.b.value, data: p.b.data });
+  return (await r.send(raw)) || hash;
+}
+
+// ---------- NFTs ----------
+async function loadNfts(force) {
+  if (!force && NFTS.net === net() && Date.now() - NFTS.at < 60000) return NFTS;
+  const n = net(); let list = [], err = '';
+  try { list = await NFT.solNfts(R.sol(), W.sol); } catch (e) { err = 'solana: ' + e.message; }
+  list = list.concat((settings.nfts?.[n] || []).filter((x) => x.owner?.toLowerCase() === W.eth.toLowerCase()));
+  if (net() === n) NFTS = { at: Date.now(), net: n, list, err };
+  return NFTS;
+}
+const nftPic = (x) => (settings.nftImages ? x.image || NFT_META.get(x.uri)?.image || '' : '');
+const nftName = (x) => (NFT_META.get(x.uri)?.name || x.name || '').slice(0, 40);
+
+Object.assign(SCREENS, {
+  async approve() {
+    render(`<div class="scr c"><div class="grow"></div>${hole('scan', 150)}<p class="sm mut" style="margin-top:20px">CHECKING</p><div class="grow"></div></div>`);
+    const q = REQ_Q || (REQ_Q = await session.get('req:' + REQ));
+    if (!q) return render(`<div class="scr c"><div class="grow"></div>${hole('dormant', 140)}<h1 style="margin-top:20px"><b>&gt;</b> request expired</h1><div class="grow"></div><button type="button" class="btn" data-act="x">[ CLOSE ]</button></div>`, { x: () => window.close() });
+    try { approveView(q, await APPROVE[q.kind](q)); }
+    catch (e) { approveView(q, { title: 'ERROR', mode: 'glitch', head: 'couldn\'t check this', checks: [[false, String(e.message || e).slice(0, 120)]], block: 'CAN\'T CHECK', approve() {} }); }
+  },
+
+  swap(a) {
+    if (!isMain()) {
+      return render(`<div class="scr">
+        <div class="top"><span class="mini">SWAP</span>${hole('idle', 28)}</div>
+        <div style="margin-top:24px">${hole('orbit', 120)}</div>
+        <h1 style="margin-top:18px"><b>&gt;</b> swaps run on mainnet</h1>
+        <p class="mut" style="margin:10px 0 0">devnet and sepolia have no real markets. switch to mainnet to swap; your send limit applies to swaps too.</p>
+        <div class="grow"></div>
+        <button type="button" class="btn" data-go="net">[ NETWORK SETTINGS ]</button>
+      </div>${nav('swap')}`);
+    }
+    const st = { chain: 'sol', from: 'sol', to: null, amt: '', ...(a && typeof a === 'object' ? a : {}) };
+    const list = swapList(st.chain);
+    if (!list.some((x) => x.id === st.from)) st.from = list[0].id;
+    if (!st.to || st.to === st.from || !list.some((x) => x.id === st.to)) st.to = (list.find((x) => x.id !== st.from && x.sym === 'USDC') || list.find((x) => x.id !== st.from)).id;
+    const from = list.find((x) => x.id === st.from);
+    const opt = (sel) => list.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(x.sym)}${x.unknown ? ' · unknown' : ''}${x.balance > 0n ? ' · ' + fmtA(x, x.balance) : ''}</option>`).join('');
+    render(`<form class="scr" data-form="swap" autocomplete="off">
+      <div class="top"><span class="mini">SWAP</span><button type="button" class="lnk xs" data-go="swapcfg">[ slippage ${settings.slip / 100}% ]</button></div>
+      <div class="tabs" style="margin-top:10px;justify-content:center">${['sol', 'eth'].map((k) => `<button type="button" data-act="chain" data-c="${k}" class="${st.chain === k ? 'on' : ''}">${k.toUpperCase()}</button>`).join('')}</div>
+      <label class="f" for="sf" style="display:flex;justify-content:space-between"><span>FROM</span><button type="button" class="lnk" data-act="max">bal ${fmtA(from, from.balance)} [ max ]</button></label>
+      <select class="in" id="sf">${opt(st.from)}</select>
+      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${esc(st.amt)}" style="margin-top:8px" autofocus>
+      ${quickHtml(from)}
+      <div class="xs mut" id="usdv" style="margin-top:6px;min-height:16px"></div>
+      <label class="f" for="stt">TO</label>
+      <select class="in" id="stt">${opt(st.to)}</select>
+      ${err()}
+      <div class="grow"></div>
+      <p class="xs mut" style="margin:0 0 8px">${st.chain === 'sol' ? 'jupiter' : 'kyberswap'} · ${limitTxt()}</p>
+      <button class="btn">[ GET QUOTE ]</button>
+    </form>${nav('swap')}`, {
+      chain(b) { go('swap', { chain: b.dataset.c }); },
+      quick(b) { $('#amt').value = fmtA(from, quickUnits(from, +b.dataset.v), from.decimals); showUsd(); },
+      max() {
+        const keep = from.id === 'sol' ? 10_000_000n : from.id === 'eth' ? 3_000_000_000_000_000n : 0n; // leave gas money
+        $('#amt').value = fmtA(from, from.balance > keep ? from.balance - keep : 0n, from.decimals); showUsd();
+      },
+      async submit() {
+        setErr('');
+        const amount = C.parseUnits($('#amt').value, from.decimals), to = list.find((x) => x.id === $('#stt').value);
+        if (!amount || amount <= 0n) return bad('enter an amount');
+        if (B.at == null) return bad('balances still loading');
+        if (amount > from.balance) return bad('more than your balance');
+        if (to.id === from.id) return bad('pick two different tokens');
+        setHole('scan');
+        try { go('swapReview', await planSwap(from, to, amount)); } catch (e) { bad(e.message.slice(0, 140)); }
+      },
+    });
+    function bad(m) { setHole('glitch'); setErr(m); }
+    function showUsd() { const v = C.parseUnits($('#amt').value, from.decimals); const p = from.cg && B.px?.[from.cg]; $('#usdv').textContent = v && p != null ? '≈ ' + usd((Number(v) / 10 ** from.decimals) * p) : ''; }
+    $('#sf').addEventListener('change', (e) => go('swap', { ...st, from: e.target.value, amt: $('#amt').value }));
+    $('#stt').addEventListener('change', (e) => { st.to = e.target.value; });
+    $('#amt').addEventListener('input', showUsd);
+    if (B.at == null && !B.loading) refresh().then(() => { if (screen === 'swap') go('swap', { ...st, to: $('#stt')?.value || st.to, amt: $('#amt')?.value || '' }); });
+  },
+
+  swapReview(p) {
+    render(`<div class="scr">
+      ${top('swap', 'SWAP · REVIEW', 0)}
+      <div style="margin-top:2px">${hole(p.block ? 'quake' : 'lens', 92)}</div>
+      <div style="text-align:center"><div class="xs mut">${fmtA(p.from, p.amount)} ${esc(p.from.sym)}${p.usdIn != null ? ' · ≈ ' + usd(p.usdIn) : ''}</div>
+      <div style="font-size:22px;font-weight:500;margin-top:4px">≈ ${fmtA(p.to, p.q.outAmount)} ${esc(p.to.sym)}</div>
+      <div class="xs mut" style="margin-top:2px">min ${fmtA(p.to, p.q.minOut)} · ${esc(p.q.route.slice(0, 34))}</div></div>
+      ${p.rows ? deltaHtml(p.rows) : ''}
+      ${checksHtml(p.checks)}
+      ${err()}
+      <div class="grow"></div>
+      ${p.block ? `<button type="button" class="btn" disabled>[ ${esc(p.block)} ]</button>` : holdBtn('swap', 'HOLD TO SWAP · REAL')}
+    </div>`, {
+      async swap() {
+        if (Date.now() - p.at > 45000) {
+          setHole('scan'); toast('quote expired · refreshed');
+          try { return go('swapReview', await planSwap(p.from, p.to, p.amount)); } catch (e) { setHole('glitch'); return setErr(e.message.slice(0, 140)); }
+        }
+        setHole('swallow'); setErr('');
+        try {
+          const id = await doSwap(p);
+          addLog({ kind: 'swap', chain: p.chain, amount: `${fmtA(p.from, p.amount)} ${p.from.sym} →`, sym: p.to.sym, id });
+          B.at = null; go('sent', { chain: p.chain, id });
+        } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
+      },
+    });
+  },
+
+  swapcfg() {
+    render(`<form class="scr" data-form="swapcfg" autocomplete="off">
+      ${top('swap', 'SWAP SETTINGS')}
+      <label class="f">SLIPPAGE</label><span class="seg" style="display:flex">${SW.SLIPPAGES.map((s) => `<button type="button" data-act="slip" data-s="${s}" class="${settings.slip === s ? 'on' : ''}">${s / 100}%</button>`).join('')}</span>
+      <label class="f" for="jk">JUPITER API KEY · OPTIONAL</label><input class="in" id="jk" spellcheck="false" autocomplete="off" placeholder="free at developers.jup.ag" value="${esc(settings.jupKey || '')}">
+      <p class="xs mut" style="margin:8px 0 0">without a key, jupiter's free keyless service is used: slower, and it may be switched off. the key is kept on this device.</p>
+      ${err()}
+      <div class="grow"></div>
+      <button class="btn">[ SAVE ]</button>
+    </form>`, {
+      async slip(b) { settings.slip = +b.dataset.s; await local.set('settings', settings); toast('slippage ' + settings.slip / 100 + '%'); go('swapcfg'); },
+      async submit() {
+        const k = $('#jk').value.trim();
+        if (k && !/^[\w-]{8,128}$/.test(k)) return setErr('that doesn\'t look like an api key');
+        settings.jupKey = k; await local.set('settings', settings); toast('saved'); go('swap');
+      },
+    });
+  },
+
+  async nfts() {
+    const pics = !!settings.nftImages;
+    const draw = (st, loading) => {
+      const cards = st.list.map((x, i) => `<button type="button" class="nft" data-go="nft" data-arg="${i}">${nftPic(x) ? `<img alt="" referrerpolicy="no-referrer" src="${esc(nftPic(x))}">` : bhDiv('orbit', 54)}<span>${esc(nftName(x).slice(0, 18))}</span>${x.sendable ? '' : '<i>locked</i>'}</button>`).join('');
+      render(`<div class="scr">
+        <div class="top"><span class="mini">NFTS <span class="xs mut" style="font-weight:400">${N().label}</span></span><span style="display:flex;gap:12px"><button type="button" class="lnk xs" data-act="pics">[ pics ${pics ? 'off' : 'on'} ]</button><button type="button" class="lnk xs" data-go="addnft">[ + eth ]</button></span></div>
+        ${loading ? `<div style="margin-top:40px">${hole('eclipse', 110)}</div>` : st.list.length ? `<div class="nfts">${cards}</div>` : `<div style="margin-top:40px">${hole('dormant', 110)}</div><p class="mut" style="text-align:center;margin:16px 0 0">no nfts here yet.</p>`}
+        ${st.err ? `<p class="xs red" style="margin:10px 0 0">${esc(st.err.slice(0, 90))}</p>` : ''}
+        <p class="xs mut" style="margin:auto 0 0">${pics ? 'pictures load from each nft\'s own server, which sees your ip.' : 'pictures off · no requests to nft servers.'}</p>
+      </div>${nav('nfts')}`, {
+        async pics() { settings.nftImages = !pics; await local.set('settings', settings); go('nfts'); },
+      });
+    };
+    draw(NFTS.net === net() && NFTS.at ? NFTS : { list: [] }, !(NFTS.net === net() && NFTS.at));
+    const st = await loadNfts(); if (screen !== 'nfts') return;
+    draw(st);
+    if (pics) {
+      for (const x of st.list) {
+        if (x.image || !x.uri || NFT_META.has(x.uri)) continue;
+        try { NFT_META.set(x.uri, await NFT.nftMeta(x.uri)); } catch { NFT_META.set(x.uri, {}); }
+        if (screen === 'nfts') draw(st);
+      }
+    }
+  },
+
+  nft(i) {
+    const x = NFTS.list[+i]; if (!x) return go('nfts');
+    const img = nftPic(x), name = nftName(x);
+    render(`<form class="scr" data-form="nftsend" autocomplete="off">
+      ${top('nfts', 'NFT · ' + N().label, 0)}
+      <div class="nftbig">${img ? `<img alt="" referrerpolicy="no-referrer" src="${esc(img)}">` : bhDiv('orbit', 110)}</div>
+      <div style="text-align:center;margin-top:8px"><div style="font-size:16px">${esc(name)}</div><div class="xs mut">${esc(x.chain === 'sol' ? short(x.mint) : short(x.contract) + ' #' + x.tokenId)}${x.collection ? ' · ' + esc(short(x.collection)) : ''}</div></div>
+      ${x.sendable ? `<label class="f" for="to">SEND TO</label><input class="in" id="to" spellcheck="false" placeholder="${x.chain === 'sol' ? 'solana address' : '0x…'}">` : `<p class="xs red" style="margin:16px 0 0;text-align:center">${esc(x.why)} nft · sending it isn't supported yet</p>`}
+      ${err()}
+      <div class="grow"></div>
+      ${x.sendable ? '<button class="btn">[ REVIEW ]</button>' : ''}
+    </form>`, {
+      async submit() {
+        const to = $('#to').value.trim();
+        if (!(x.chain === 'sol' ? S.validSolAddress(to) : E.validEthAddress(to))) { setHole('glitch'); return setErr('not a valid address'); }
+        if (to.toLowerCase() === W[x.chain].toLowerCase()) { setHole('glitch'); return setErr('that\'s you'); }
+        const sym = (name || 'NFT').slice(0, 16);
+        const asset = x.chain === 'sol'
+          ? { id: x.id, chain: 'sol', kind: 'spl', sym, decimals: 0, balance: 1n, mint: x.mint, program: x.program, nft: true }
+          : { id: x.id, chain: 'eth', kind: 'erc721', sym, decimals: 0, balance: 1n, contract: E.checksum(x.contract), tokenId: x.tokenId, nft: true };
+        setHole('scan');
+        try { const p = await plan(asset, to, 1n, false); p.back = 'nfts'; go('review', p); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
+      },
+    });
+  },
+
+  addnft() {
+    render(`<form class="scr" data-form="addnft" autocomplete="off">
+      ${top('nfts', 'ADD ETHEREUM NFT')}
+      <p class="xs mut" style="margin:12px 0 0">solana nfts show up by themselves. ethereum has no free way to list them, so add an ERC-721 by its contract and id.</p>
+      <label class="f" for="ca">CONTRACT</label><input class="in" id="ca" spellcheck="false" placeholder="0x…" autofocus>
+      <label class="f" for="tid">TOKEN ID</label><input class="in" id="tid" inputmode="numeric" placeholder="1234">
+      ${err()}
+      <div class="grow"></div>
+      <button class="btn">[ ADD NFT ]</button>
+    </form>`, {
+      async submit() {
+        const ca = $('#ca').value.trim(), id = $('#tid').value.trim();
+        if (!E.validEthAddress(ca)) return setErr('not a valid contract address');
+        if (!/^\d{1,78}$/.test(id)) return setErr('the token id is a number');
+        setHole('scan');
+        try {
+          const x = await NFT.ethNft(R.eth(), E.checksum(ca), BigInt(id), W.eth);
+          settings.nfts ||= { test: [], main: [] };
+          settings.nfts[net()] = [...(settings.nfts[net()] || []).filter((y) => y.id !== x.id), { ...x, owner: W.eth }];
+          await local.set('settings', settings); NFTS.at = 0; setHole('ripple'); toast('nft added'); go('nfts');
+        } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 100)); }
+      },
+    });
+  },
+
+  limitOff() {
+    render(`<div class="scr">
+      ${top('settings', 'SEND LIMIT')}
+      <div style="margin-top:8px">${hole('quake', 110)}</div>
+      <h1 style="margin-top:14px"><b>&gt;</b> turn off the send limit</h1>
+      <div class="checks" style="margin-top:12px">
+        <div class="bad"><b>!</b><span>any amount can leave in one send</span></div>
+        <div class="bad"><b>!</b><span>void is not audited yet</span></div>
+        <div><b>ok</b><span class="mut">fees don't change: they're per send, not per dollar</span></div>
+        <div><b>ok</b><span class="mut">every send is still simulated and shown first</span></div>
+        <div><b>ok</b><span class="mut">sends over $1,000 get an extra warning</span></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="ack">i check every address before i sign.</label>
+      ${err()}
+      <div class="grow"></div>
+      ${holdBtn('off', 'HOLD: TURN OFF LIMIT')}
+    </div>`, {
+      async off() {
+        if (!$('#ack').checked) { setHole('glitch'); return setErr('tick the box first'); }
+        settings.limitUsd = 0; await local.set('settings', settings); toast('no send limit'); go('settings');
+      },
+    });
+  },
+
+  async sites() {
+    const sites = (await local.get('sites')) || {}, list = Object.entries(sites);
+    render(`<div class="scr">
+      ${top('settings', 'CONNECTED SITES')}
+      <div class="list" style="margin-top:10px">${list.length ? list.map(([o, s]) => `<div class="li"><span style="flex:1">${esc(hostOf(o))}</span><span class="xs mut" style="margin-right:12px">${[s.sol && 'sol', s.eth && 'eth'].filter(Boolean).join(' · ')}</span><button type="button" class="lnk xs red" data-act="rm" data-o="${esc(o)}">[ x ]</button></div>`).join('') : '<p class="mut" style="margin:30px 0;text-align:center">none.</p>'}</div>
+      <p class="xs mut" style="margin:12px 0 0">a connected site sees your address and can ask you to sign. it can't sign or move anything by itself.</p>
+    </div>`, {
+      async rm(b) { delete sites[b.dataset.o]; await local.set('sites', sites); toast('disconnected'); go('sites'); },
+    });
+  },
+});
+
 // ---------- events ----------
 document.addEventListener('click', (ev) => {
   touch();
@@ -1045,15 +1605,16 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
 // ---------- boot ----------
 (async function boot() {
   [vault, meta, settings] = await Promise.all([local.get('vault'), local.get('meta'), local.get('settings')]);
-  settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, ...(settings || {}) };
+  settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, slip: 50, jupKey: '', nftImages: false, nfts: { test: [], main: [] }, ...(settings || {}) };
   // v0.2 kept one set of testnet nodes
   if (!settings.rpc || settings.rpc.sol) settings.rpc = { test: { ...DEFAULT_RPC('test'), ...(settings.rpc?.sol ? { sol: settings.rpc.sol, eth: settings.rpc.eth } : {}) }, main: DEFAULT_RPC('main') };
   if (meta && meta.v !== 2) meta = { ...freshMeta(), test: { ethIndex: meta.ethIndex || 0, book: meta.book || [], log: meta.log || [] } };
+  if (!vault && REQ) return noWallet();
   if (!vault) { settings.net = 'test'; if (!(await local.get('seenWhy'))) { await local.set('seenWhy', 1); return go('why', 'welcome'); } return go('welcome'); }
   meta = meta || freshMeta();
   const s = await session.get('s');
   if (s && s.until > Date.now()) {
-    try { const key = C.hexToBytes(s.key), secret = C.openWithKey(key, vault); W = makeWallet(secret.mnemonic); KEY = key; await touch(); return go('home'); }
+    try { const key = C.hexToBytes(s.key), secret = C.openWithKey(key, vault); W = makeWallet(secret.mnemonic); KEY = key; await touch(); return go(homeOr()); }
     catch { /* stale */ }
   }
   await session.del('s');

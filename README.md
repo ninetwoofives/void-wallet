@@ -1,9 +1,9 @@
-# Void Wallet (v0.3.0)
+# Void Wallet (v0.4.0)
 
 A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
 
 > **Not audited.** Mainnet is real money, and a bug can lose it. Mainnet stays off until you turn it on,
-> and each send is capped (default $100). Start with amounts you can afford to lose.
+> and each send is capped (default $100, adjustable up to $10k or off). Start with amounts you can afford to lose.
 
 ## Install
 1. Unzip `void-wallet.zip`. Make sure `manifest.json` is directly inside the folder you pick, not in a nested folder.
@@ -32,7 +32,12 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Bitcoin | BIP-84 native SegWit (`bc1q…`). A fresh receive address each time, change to a fresh address, fee from mempool.space |
 | Post-quantum keys | ML-DSA-65 and ML-KEM-768, derived from the phrase. A signed proof file links them to your SOL, ETH and BTC addresses |
 | Shield | ETH: once the key has signed on-chain, moves tokens and ETH to the next unused key. BTC: sweeps coins sitting on addresses that have already spent. SOL: flagged only (see limits) |
-| Before you sign | Each send is simulated on the node first (Solana `simulateTransaction`, Ethereum `eth_estimateGas`). Also checks the address, flags first-time and lookalike addresses, warns on unknown tokens, and on mainnet checks the USD limit ($100 / $500 / $2000) |
+| Before you sign | Each send is simulated on the node first (Solana `simulateTransaction`, Ethereum `eth_estimateGas`). Also checks the address, flags first-time and lookalike addresses, warns on unknown tokens, and on mainnet checks the USD send limit |
+| Quick amounts | $5 · $20 · $100 · $500 · $2k · $10k buttons fill the amount on mainnet. You can always type any amount |
+| Send limit | A per-send USD cap on mainnet: $100 (default), $500, $2k, $10k or off. Turning it off needs a tick and a hold; sends over $1,000 still get a warning. Fees are per send, so one big send costs no more than a small one |
+| Swaps (mainnet) | Solana: SOL ↔ Solana tokens via Jupiter. Ethereum: ETH ↔ ERC-20 via KyberSwap. Each swap transaction is checked before you sign: Jupiter swaps may only call Jupiter, token and system programs; KyberSwap swaps must go to its known router; approvals are for the exact amount, never unlimited. Same-chain only, no bridges |
+| NFTs | Solana NFTs listed by themselves (DAS if your node has it, else on-chain metadata). Ethereum ERC-721 added by contract and id. Pictures are off until you turn them on, because they load from each NFT's server. Programmable and compressed NFTs are shown but can't be sent yet |
+| Websites | Pages can find Void as a Solana wallet (Wallet Standard) and an Ethereum wallet (EIP-1193, announced via EIP-6963). Every connect and signature opens an approval window. Solana transactions are simulated and show your balance changes; Ethereum transactions are simulated and decoded. Known drainer patterns (assigning your account away, changing a token account's owner) are blocked; approvals, permits and "approve all NFTs" get red warnings; a sign-in message for a different site is blocked. Disconnect sites under SET → connected sites |
 | Auto-lock | 5, 15 or 60 minutes. The unlocked key lives in `chrome.storage.session` and is gone when the browser closes |
 
 ## Limits
@@ -41,7 +46,8 @@ The wallet checks the genesis hash or chain id before it uses that node.
 - A Solana address *is* its public key, so the shield can't hide it. The next step is a hash-based vault.
 - Ethereum moves leave a few cents of ETH behind on the old key, because gas has to be reserved at the worst-case price.
 - Prices come from CoinGecko. If there's no price, a mainnet send is blocked rather than sent unchecked.
-- Not built yet: dapp connection, swaps, NFTs.
+- Swaps use outside services (Jupiter, KyberSwap) to find routes; they see your address and the swap. Jupiter's keyless host is free but rate-limited; a free key from developers.jup.ag goes in SET → swap settings.
+- Not built yet: cross-chain swaps, Bitcoin connections to websites, ERC-1155 NFTs, sending programmable or compressed Solana NFTs.
 
 ## Develop
 - `npm install`
@@ -50,7 +56,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - SPL sends executed on the real Token and Token-2022 programs (LiteSVM)
   - Bitcoin signatures verified with libsecp256k1
 - `npm run zip`: builds `dist/` and `void-wallet.zip`
-- `npm run e2e`: the full flow in Chromium on testnet and mainnet, against these nodes:
+- `npm run e2e`: the full flow in Chromium on testnet and mainnet, including swaps, NFTs and a test website, against these nodes:
   - Solana sends go to LiteSVM and really execute.
   - The Ethereum mock checks signer, nonce and balances.
   - The Bitcoin mock verifies every input signature.
