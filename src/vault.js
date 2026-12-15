@@ -1,144 +1,262 @@
-// Void vault: SOL behind one-time post-quantum keys (program/src/lib.rs).
-// Vault n's key comes from the recovery phrase. Spending vault n pays the
-// recipient and moves the rest into vault n+1, which is opened first.
-import { ed25519 } from '@noble/curves/ed25519.js';
+// Void vault v2 client (program/src/lib.rs).
+// One vault per wallet at a fixed address. SOL sits in the vault itself,
+// tokens in token accounts the vault owns. Every action is signed once by the
+// current one-time key (key #seq from the recovery phrase), and names key
+// #seq+1 as the next. An optional recovery code holds a second key chain that
+// can cancel everything and hand the vault to a new phrase.
 import { keccak_256 } from '@noble/hashes/sha3.js';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha512, sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes, utf8ToBytes, bytesToHex } from '@noble/hashes/utils.js';
 import { base58, base64 } from '@scure/base';
 import * as W from './wots.js';
-import { PROGRAM, compileMessage, ix } from './sol.js';
+import { PROGRAM, compileMessage, ix, onCurve, ataOf, readShortvec } from './sol.js';
 export { vaultMaster } from './wots.js';
 
-export const VAULT_LEN = 74;
-export const DOMAIN = utf8ToBytes('void-vault/v1/spend');
-export const STATE = { empty: 0, active: 1, spent: 2 };
+export const VAULT_LEN = 612;
+export const VK = W.PUBLIC_KEY_LEN, SIG = W.SIGNATURE_LEN;
+export const MAX_LIMITS = 4, MAX_PENDING = 3, DAY = 86400;
 export const FEE_RESERVE = 10_000_000n; // keep 0.01 SOL outside for fees
-
-const u64le = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); return b; };
-const u32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); return b; };
-const k = (pubkey, isSigner, isWritable) => ({ pubkey, isSigner, isWritable });
-const b58 = (b) => base58.encode(b);
-
-export function vaultAt(master, n) {
-  const key = W.vaultKey(master, n);
-  return { ...key, address: b58(ed25519.getPublicKey(key.accountSeed)) };
-}
-
-export function spendDigest(program, vault, recipient, next, amount) {
-  return keccak_256(concatBytes(DOMAIN, base58.decode(program), base58.decode(vault), base58.decode(recipient), base58.decode(next), u64le(amount)));
-}
-
-export function parseVault(acct, program) {
-  if (!acct) return { state: 'none', lamports: 0n };
-  if (acct.owner !== program || acct.data.length !== VAULT_LEN) return { state: 'foreign', lamports: acct.lamports };
-  const s = acct.data[0];
-  return {
-    state: s === 1 ? 'active' : s === 2 ? 'spent' : 'empty',
-    lamports: acct.lamports, vk: acct.data.slice(1, 42), next: s === 2 ? b58(acct.data.slice(42, 74)) : null,
-  };
-}
-
-// ---------- instructions ----------
-export const vix = {
-  init: (program, vault, vk) => ({ programId: program, keys: [k(vault, true, true)], data: concatBytes(Uint8Array.of(0), vk) }),
-  spend: (program, vault, recipient, next, amount, sig) => ({ programId: program, keys: [k(vault, false, true), k(recipient, false, true), k(next, false, true)], data: concatBytes(Uint8Array.of(1), u64le(amount), sig) }),
-  forward: (program, vault, next) => ({ programId: program, keys: [k(vault, false, true), k(next, false, true)], data: Uint8Array.of(2) }),
-  create: (payer, acct, lamports, space, owner) => ({ programId: PROGRAM.system, keys: [k(payer, true, true), k(acct, true, true)], data: concatBytes(u32le(0), u64le(lamports), u64le(space), base58.decode(owner)) }),
-  allocate: (acct, space) => ({ programId: PROGRAM.system, keys: [k(acct, true, true)], data: concatBytes(u32le(8), u64le(space)) }),
-  assign: (acct, owner) => ({ programId: PROGRAM.system, keys: [k(acct, true, true)], data: concatBytes(u32le(1), base58.decode(owner)) }),
+export const SOL_MINT = PROGRAM.system;  // 32 zero bytes: "SOL" in limits
+const ZERO = new Uint8Array(32);
+const OFF = { BUMP: 1, ID: 2, VK: 34, SEQ: 75, HAS_REC: 83, RVK: 84, RSEQ: 125, DELAY: 133, NLIM: 141, LIMITS: 142, PENDING: 366 };
+export const ERR = {
+  1: 'signature rejected', 4: 'not enough in the vault', 5: 'wrong vault address', 7: 'over today\'s instant amount',
+  8: 'three requests already waiting', 9: 'still time-locked', 10: 'wrong destination', 11: 'this vault has no recovery code',
+  12: 'not a vault token account', 13: 'that request is gone', 14: 'bad vault settings',
 };
 
-/** Instructions that make vault v live. Handles an address someone already sent lamports to. */
-export function openIxs(payer, program, v, existing, rent) {
-  const out = [];
-  if (!existing || existing.lamports === 0n) out.push(vix.create(payer, v.address, rent, VAULT_LEN, program));
-  else {
-    if (existing.owner !== PROGRAM.system || existing.data.length) throw new Error('vault address is in use');
-    if (existing.lamports < rent) out.push(ix.transfer(payer, v.address, rent - existing.lamports));
-    out.push(vix.allocate(v.address, VAULT_LEN), vix.assign(v.address, program));
-  }
-  out.push(vix.init(program, v.address, v.vk));
-  return out;
+const u64le = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); return b; };
+const i64le = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigInt64(0, BigInt(v), true); return b; };
+const dv = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+const k = (pubkey, isSigner, isWritable) => ({ pubkey, isSigner, isWritable });
+const b58 = (b) => base58.encode(b);
+const d58 = (s) => base58.decode(s);
+const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// ---------- keys ----------
+export const mainKey = (master, seq) => W.vaultKey(master, Number(seq));
+export const recoveryMaster = (seed) => hmac(sha512, utf8ToBytes('void-vault-recovery'), seed);
+export const recoveryKey = (rmaster, rseq) => W.vaultKey(rmaster, Number(rseq));
+
+// ---------- settings and address ----------
+/** limits: [{ mint: base58 (SOL_MINT for SOL), daily: bigint }] */
+export function settingsBytes({ rvk = null, delay = DAY, limits = [] }) {
+  if (limits.length > MAX_LIMITS) throw new Error('at most 4 instant limits');
+  return concatBytes(Uint8Array.of(rvk ? 1 : 0), rvk || new Uint8Array(VK), i64le(delay), Uint8Array.of(limits.length),
+    ...limits.map((l) => concatBytes(d58(l.mint), u64le(l.daily))));
 }
+export const vaultId = (vk0, settings) => keccak_256(concatBytes(utf8ToBytes('void-vault/v2/id'), vk0, settings));
+export function vaultAddress(program, vk0, settings) {
+  const id = vaultId(vk0, settings), pid = d58(program);
+  for (let bump = 255; bump >= 0; bump--) {
+    const h = sha256(concatBytes(utf8ToBytes('vault'), id, Uint8Array.of(bump), pid, utf8ToBytes('ProgramDerivedAddress')));
+    if (!onCurve(h)) return { address: b58(h), bump, id };
+  }
+  throw new Error('no vault address');
+}
+
+// ---------- parsing ----------
+export function parseVault(acct, program) {
+  if (!acct) return { state: 'none', lamports: 0n };
+  const d = acct.data;
+  if (acct.owner !== program || d.length !== VAULT_LEN || d[0] !== 2) return { state: 'foreign', lamports: acct.lamports };
+  const v = dv(d);
+  const limits = [];
+  for (let i = 0; i < d[OFF.NLIM]; i++) {
+    const o = OFF.LIMITS + i * 56;
+    limits.push({ mint: b58(d.subarray(o, o + 32)), daily: v.getBigUint64(o + 32, true), spent: v.getBigUint64(o + 40, true), window: Number(v.getBigInt64(o + 48, true)) });
+  }
+  const pending = [];
+  for (let i = 0; i < MAX_PENDING; i++) {
+    const o = OFF.PENDING + i * 82;
+    if (d[o] !== 1) continue;
+    pending.push({ slot: i, token: d[o + 1] === 1, dest: b58(d.subarray(o + 2, o + 34)), src: b58(d.subarray(o + 34, o + 66)),
+      amount: v.getBigUint64(o + 66, true), ready: Number(v.getBigInt64(o + 74, true)) });
+  }
+  return {
+    state: 'active', lamports: acct.lamports, bump: d[OFF.BUMP], id: d.slice(OFF.ID, OFF.ID + 32),
+    vk: d.slice(OFF.VK, OFF.VK + VK), seq: v.getBigUint64(OFF.SEQ, true),
+    hasRecovery: d[OFF.HAS_REC] === 1, rvk: d.slice(OFF.RVK, OFF.RVK + VK), rseq: v.getBigUint64(OFF.RSEQ, true),
+    delay: Number(v.getBigInt64(OFF.DELAY, true)), limits, pending,
+  };
+}
+/** What is left of today's instant amount for a mint, at unix time `now`. */
+export function instantLeft(p, mint, now) {
+  const l = p.limits.find((x) => x.mint === mint);
+  if (!l) return 0n;
+  return now - l.window >= DAY ? l.daily : (l.daily > l.spent ? l.daily - l.spent : 0n);
+}
+/** Does this phrase still control the vault? */
+export const controls = (p, master) => p.state === 'active' && eq(mainKey(master, p.seq).vk, p.vk);
+export const recoveryControls = (p, rmaster) => p.state === 'active' && p.hasRecovery && eq(recoveryKey(rmaster, p.rseq).vk, p.rvk);
+
+// ---------- digests ----------
+export const spendDigest = (program, vault, seq, mode, dest, src, amount, next) =>
+  keccak_256(concatBytes(utf8ToBytes('void-vault/v2/spend'), d58(program), d58(vault), u64le(seq), Uint8Array.of(mode), d58(dest), src, u64le(amount), next));
+export const cancelDigest = (program, vault, seq, slot, next) =>
+  keccak_256(concatBytes(utf8ToBytes('void-vault/v2/cancel'), d58(program), d58(vault), u64le(seq), Uint8Array.of(slot), next));
+export const recoverDigest = (program, vault, rseq, action, newVk, nextRvk) =>
+  keccak_256(concatBytes(utf8ToBytes('void-vault/v2/recover'), d58(program), d58(vault), u64le(rseq), Uint8Array.of(action), newVk, nextRvk));
+
+// ---------- instructions ----------
+const tokenKeys = (t) => (t ? [k(t.account, false, true), k(t.program, false, false)] : []);
+export const vix = {
+  create: (program, payer, vault, vk0, bump, settings) => ({ programId: program,
+    keys: [k(payer, true, true), k(vault, false, true), k(PROGRAM.system, false, false)], data: concatBytes(Uint8Array.of(0), vk0, Uint8Array.of(bump), settings) }),
+  spend: (program, vault, dest, mode, amount, next, sig, token) => ({ programId: program,
+    keys: [k(vault, false, true), k(dest, false, true), ...tokenKeys(token)], data: concatBytes(Uint8Array.of(1, mode), u64le(amount), next, sig) }),
+  execute: (program, vault, dest, slot, token) => ({ programId: program,
+    keys: [k(vault, false, true), k(dest, false, true), ...tokenKeys(token)], data: Uint8Array.of(2, slot) }),
+  cancel: (program, vault, slot, next, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(3, slot), next, sig) }),
+  recover: (program, vault, action, newVk, nextRvk, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(4, action), newVk, nextRvk, sig) }),
+};
+
+/** A token held by the vault: its account (the vault's ATA) and token program. */
+export const vaultToken = (vault, mint, program = PROGRAM.token) => ({ account: ataOf(vault, mint, program), program, mint });
 
 /** Sign a compiled message with every key it needs. privs: address -> 32-byte seed. */
 export function signAll(msg, privs) {
   const sigs = msg.signers.map((a) => { const p = privs[a]; if (!p) throw new Error('missing signer ' + a); return ed25519.sign(msg.bytes, p); });
-  return { tx: concatBytes(Uint8Array.of(sigs.length), ...sigs, msg.bytes), signature: b58(sigs[0]) };
+  const tx = concatBytes(Uint8Array.of(sigs.length), ...sigs, msg.bytes);
+  if (tx.length > 1232) throw new Error('transaction too large');
+  return { tx, signature: b58(sigs[0]) };
 }
+const build = (payer, payerPriv, ixs, blockhash) => signAll(compileMessage(payer, ixs, blockhash), { [payer]: payerPriv });
 
-export function openTx(payer, payerPriv, program, v, existing, rent, blockhash, deposit = 0n) {
-  const ixs = openIxs(payer, program, v, existing, rent);
-  if (deposit > 0n) ixs.push(ix.transfer(payer, v.address, deposit));
-  return signAll(compileMessage(payer, ixs, blockhash), { [payer]: payerPriv, [v.address]: v.accountSeed });
+// ---------- transactions ----------
+/** Create the vault. Returns its address too. `deposit` lamports go in at once. */
+export function createTx({ payer, payerPriv, program, master, rvk = null, delay = DAY, limits = [], blockhash, deposit = 0n, extra = [] }) {
+  const vk0 = mainKey(master, 0).vk;
+  const settings = settingsBytes({ rvk, delay, limits });
+  const { address, bump } = vaultAddress(program, vk0, settings);
+  const ixs = [vix.create(program, payer, address, vk0, bump, settings)];
+  if (deposit > 0n) ixs.push(ix.transfer(payer, address, deposit));
+  ixs.push(...extra);
+  return { ...build(payer, payerPriv, ixs, blockhash), address };
 }
 
 /**
- * The spend transaction. The one-time signature covers vault, recipient,
- * next vault and amount; the classical fee payer only pays the fee.
+ * Message the current key would sign. kind: 'spend' {mode, dest, src, amount} |
+ * 'cancel' {slot}. Used both to sign and to check a prior broadcast.
  */
-export function spendTx({ payer, payerPriv, program, from, next, recipient, amount, blockhash, cuPrice = 0n }) {
-  const digest = spendDigest(program, from.address, recipient, next.address, amount);
-  const sig = W.signOnce(from, digest);
-  const ixs = cuPrice > 0n ? [ix.cuPrice(cuPrice)] : [];
-  ixs.push(vix.spend(program, from.address, recipient, next.address, amount, sig));
-  const out = signAll(compileMessage(payer, ixs, blockhash), { [payer]: payerPriv });
-  if (out.tx.length > 1232) throw new Error('transaction too large');
-  return { ...out, digest, intent: { n: from.n, recipient, next: next.address, amount: amount.toString() } };
+export function mainDigest(program, vault, seq, m, next) {
+  return m.kind === 'cancel' ? cancelDigest(program, vault, seq, m.slot, next)
+    : spendDigest(program, vault, seq, m.mode, m.dest, m.src ? d58(m.src) : ZERO, m.amount, next);
 }
 
-/** Walks vaults 0.. until the first that was never opened. */
-export async function scan(rpc, master, program, max = 64) {
-  const list = [];
-  for (let start = 0; start < max; start += 8) {
-    const vs = Array.from({ length: 8 }, (_, i) => vaultAt(master, start + i));
-    const accts = await rpc.multi(vs.map((v) => v.address));
-    for (let i = 0; i < vs.length; i++) {
-      const p = parseVault(accts[i], program);
-      list.push({ v: vs[i], ...p, raw: accts[i] });
-      if (p.state === 'none' || p.state === 'foreign' || p.state === 'empty') {
-        const current = list.find((x) => x.state === 'active') || null;
-        const stray = list.filter((x) => x.state === 'spent' && x.lamports > 0n);
-        return { list, current, firstUnused: list[list.length - 1], stray };
-      }
-    }
+/** Sign one message with key #seq. Never call twice for the same seq with a different message. */
+export function signMain(master, program, vault, seq, m) {
+  const next = mainKey(master, BigInt(seq) + 1n).vk;
+  const digest = mainDigest(program, vault, seq, m, next);
+  return { next, sig: W.signOnce(mainKey(master, seq), digest), digest };
+}
+
+/** mode 0 = instant, 1 = time-locked request. token: vaultToken(...) or null. dest: wallet (SOL) or token account. */
+export function spendTx({ payer, payerPriv, program, vault, master, seq, mode, dest, amount, token = null, blockhash, cuPrice = 0n, pre = [] }) {
+  const m = { kind: 'spend', mode, dest, src: token ? token.account : null, amount: BigInt(amount) };
+  const { next, sig } = signMain(master, program, vault, seq, m);
+  const ixs = [...pre];
+  if (cuPrice > 0n && !token) ixs.push(ix.cuPrice(cuPrice)); // no room for it with a token
+  ixs.push(vix.spend(program, vault, dest, mode, m.amount, next, sig, token));
+  return { ...build(payer, payerPriv, ixs, blockhash), intent: { seq: String(seq), ...m, amount: m.amount.toString() } };
+}
+export function cancelTx({ payer, payerPriv, program, vault, master, seq, slot, blockhash }) {
+  const { next, sig } = signMain(master, program, vault, seq, { kind: 'cancel', slot });
+  return { ...build(payer, payerPriv, [vix.cancel(program, vault, slot, next, sig)], blockhash), intent: { seq: String(seq), kind: 'cancel', slot } };
+}
+export function executeTx({ payer, payerPriv, program, vault, dest, slot, token = null, blockhash }) {
+  return build(payer, payerPriv, [vix.execute(program, vault, dest, slot, token)], blockhash);
+}
+/** action 0: cancel every request. 1: also hand the vault to `newMaster` (a new phrase). */
+export function recoverTx({ payer, payerPriv, program, vault, rmaster, rseq, action, newMaster = null, seq = 0n, blockhash }) {
+  const newVk = action === 1 ? mainKey(newMaster, seq).vk : new Uint8Array(VK);
+  const nextRvk = recoveryKey(rmaster, BigInt(rseq) + 1n).vk;
+  const digest = recoverDigest(program, vault, rseq, action, newVk, nextRvk);
+  const sig = W.signOnce(recoveryKey(rmaster, rseq), digest);
+  return build(payer, payerPriv, [vix.recover(program, vault, action, newVk, nextRvk, sig)], blockhash);
+}
+
+// ---------- reading our own instructions back from transactions ----------
+/** Every instruction of `program` in a wire transaction: { keys, data }. Legacy messages only (ours). */
+export function programIxs(txBytes, program) {
+  let [ns, o] = readShortvec(txBytes, 0); o += 64 * ns;
+  const m = txBytes.subarray(o); let p = m[0] & 0x80 ? 1 : 0;
+  p += 3;
+  let nk; [nk, p] = readShortvec(m, p);
+  const keys = []; for (let i = 0; i < nk; i++) { keys.push(b58(m.subarray(p, p + 32))); p += 32; }
+  p += 32;
+  let ni; [ni, p] = readShortvec(m, p);
+  const out = [];
+  for (let i = 0; i < ni; i++) {
+    const pi = m[p++]; let na; [na, p] = readShortvec(m, p); const acc = Array.from(m.subarray(p, p + na)).map((x) => keys[x]); p += na;
+    let nd; [nd, p] = readShortvec(m, p); const data = m.slice(p, p + nd); p += nd;
+    if (keys[pi] === program) out.push({ keys: acc, data });
   }
-  throw new Error('too many vaults');
+  return { payer: keys[0], ixs: out };
+}
+
+/** Decode a main-key instruction (spend or cancel) into its message, next key and signature. */
+export function decodeMain(i) {
+  const d = i.data;
+  if (d[0] === 1 && d.length === 2 + 8 + VK + SIG) {
+    return { vault: i.keys[0], m: { kind: 'spend', mode: d[1], dest: i.keys[1], src: i.keys.length >= 4 ? i.keys[2] : null, amount: dv(d).getBigUint64(2, true) },
+      next: d.slice(10, 10 + VK), sig: d.slice(10 + VK) };
+  }
+  if (d[0] === 3 && d.length === 2 + VK + SIG) return { vault: i.keys[0], m: { kind: 'cancel', slot: d[1] }, next: d.slice(2, 2 + VK), sig: d.slice(2 + VK) };
+  return null;
 }
 
 /**
- * A spend of vault `addr` that was broadcast but failed or never landed
- * still published its one-time signature. Find it so the wallet can only
- * ever resend that exact spend, even after a restore on another device.
+ * Key #seq may already have signed a message that never landed (failed or
+ * dropped). Its signature is public, so only that exact message may be sent
+ * again. Looks through the vault's recent transactions for one.
  */
-export async function priorSpend(rpc, program, addr) {
-  const sigs = await rpc.call('getSignaturesForAddress', [addr, { limit: 25, commitment: 'confirmed' }]).catch(() => []);
+export async function priorMessage(rpc, program, vault, vk, seq) {
+  const sigs = await rpc.call('getSignaturesForAddress', [vault, { limit: 30, commitment: 'confirmed' }]).catch(() => []);
   for (const s of sigs) {
+    if (!s.err) continue; // landed ones moved seq on
     const t = await rpc.call('getTransaction', [s.signature, { encoding: 'base64', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]).catch(() => null);
     if (!t) continue;
-    const found = findSpendIn(base64.decode(t.transaction[0]), program, addr);
+    const found = findPriorIn(base64.decode(t.transaction[0]), program, vault, vk, seq);
     if (found) return found;
   }
   return null;
 }
-
-export function findSpendIn(txBytes, program, addr) {
-  const rd = (b, o) => { let n = 0, s = 0, x; do { x = b[o++]; n |= (x & 0x7f) << s; s += 7; } while (x & 0x80); return [n, o]; };
-  let [ns, o] = rd(txBytes, 0); o += 64 * ns;
-  const m = txBytes.subarray(o); let p = 0;
-  if (m[0] & 0x80) p = 1; // v0
-  p += 3;
-  let nk; [nk, p] = rd(m, p);
-  const keys = []; for (let i = 0; i < nk; i++) { keys.push(b58(m.subarray(p, p + 32))); p += 32; }
-  p += 32;
-  let ni; [ni, p] = rd(m, p);
-  for (let i = 0; i < ni; i++) {
-    const pi = m[p++]; let na; [na, p] = rd(m, p); const acc = Array.from(m.subarray(p, p + na)); p += na;
-    let nd; [nd, p] = rd(m, p); const d = m.subarray(p, p + nd); p += nd;
-    if (keys[pi] === program && d[0] === 1 && d.length === 1 + 8 + W.SIGNATURE_LEN && keys[acc[0]] === addr) {
-      const amount = new DataView(d.buffer, d.byteOffset + 1, 8).getBigUint64(0, true);
-      return { recipient: keys[acc[1]], next: keys[acc[2]], amount: amount.toString(), sig: bytesToHex(d.subarray(9)) };
-    }
+export function findPriorIn(txBytes, program, vault, vk, seq) {
+  for (const i of programIxs(txBytes, program).ixs) {
+    const x = decodeMain(i);
+    if (!x || x.vault !== vault) continue;
+    if (W.verify(vk, mainDigest(program, vault, seq, x.m, x.next), x.sig)) return x.m;
   }
   return null;
 }
+export const sameMessage = (a, b) => a.kind === b.kind && (a.kind === 'cancel' ? a.slot === b.slot
+  : a.mode === b.mode && a.dest === b.dest && (a.src || null) === (b.src || null) && BigInt(a.amount) === BigInt(b.amount));
+
+/** After a restore: find vaults this wallet created or took over, from its own history. */
+export async function findVaults(rpc, program, owner, master, max = 300) {
+  const seen = new Set(); let before;
+  for (let n = 0; n < max;) {
+    const page = await rpc.call('getSignaturesForAddress', [owner, { limit: 100, before, commitment: 'confirmed' }]).catch(() => []);
+    if (!page.length) break;
+    for (const s of page) {
+      n++;
+      if (s.err) continue;
+      const t = await rpc.call('getTransaction', [s.signature, { encoding: 'base64', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]).catch(() => null);
+      if (!t) continue;
+      for (const i of programIxs(base64.decode(t.transaction[0]), program).ixs) {
+        if (i.data[0] === 0) seen.add(i.keys[1]); else if (i.data[0] === 4) seen.add(i.keys[0]);
+      }
+    }
+    before = page[page.length - 1].signature;
+    if (page.length < 100) break;
+  }
+  if (!seen.size) return [];
+  const list = [...seen];
+  const accts = await rpc.multi(list);
+  return list.map((a, i) => ({ address: a, ...parseVault(accts[i], program) })).filter((p) => controls(p, master));
+}
+
+export const hex = bytesToHex;

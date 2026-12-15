@@ -244,6 +244,9 @@ const pool = C.randomBytes(32), POOL = S.solAddress(pool);
   svm.main.airdrop(POOL, lamports(1_000_000_000n));
   svm.main.setAccount({ address: S.ataOf(POOL, USDC.main), data: packTok(USDC.main, POOL, 1_000_000_000n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
 }
+// market: a real token-search response saved from lite-api.jup.ag, served for search and top lists
+const JUP_TOKENS = readFileSync(new URL('./fixtures/jup-search-bonk.json', import.meta.url), 'utf8');
+await ctx.route('https://lite-api.jup.ag/tokens/v2/**', (r) => r.fulfill({ contentType: 'application/json', body: JUP_TOKENS }));
 await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
   const u = new URL(route.request().url());
   if (u.pathname.endsWith('/quote')) {
@@ -376,39 +379,83 @@ await click('text=[ HOME ]');
 // ---------------- quantum vault (devnet, real compiled program) ----------------
 {
   const vm = svm.test, master = QV.vaultMaster(seed);
-  const v = (n) => QV.vaultAt(master, n);
+  { const c = vm.getClock(); c.unixTimestamp = BigInt(Math.floor(Date.now() / 1000)); vm.setClock(c); }
   const lam = (a) => { const x = vm.getAccount(a); return x.exists ? BigInt(x.lamports) : 0n; };
+  const tokOf = (a) => { const x = vm.getAccount(a); return x.exists ? new DataView(Uint8Array.from(x.data).buffer).getBigUint64(64, true) : 0n; };
   const rent = BigInt(vm.minimumBalanceForRentExemption(BigInt(QV.VAULT_LEN)));
   await click('[data-go="qvault"]'); await page.waitForSelector('text=vault not set up'); await page.waitForTimeout(300); await shot('vault-none');
   await click('[data-go="qvcfg"]'); await page.fill('#pid', VAULT_PROG); await shot('vault-cfg'); await click('text=[ SAVE ]');
-  await page.waitForSelector('text=NO VAULT YET', { timeout: 15000 }); await page.waitForTimeout(500); await shot('vault-empty');
-  await click('text=[ OPEN + DEPOSIT ]'); await page.fill('#amt', '0.5'); await shot('vault-deposit');
+  await page.waitForSelector('text=[ CREATE VAULT ]', { timeout: 15000 }); await page.waitForTimeout(500); await shot('vault-empty');
+  // settings: 1 SOL / 1 USDC instant per day, 24h lock, recovery code on
+  await click('text=[ CREATE VAULT ]'); await click('[data-act="instant"][data-v="1"]'); await page.waitForTimeout(200); await shot('vault-new');
+  await click('text=[ NEXT ]'); await page.waitForSelector('.words span');
+  const code = await page.evaluate(() => [...document.querySelectorAll('.words span')].map((s) => s.lastChild.textContent).join(' '));
+  const ask = +(await page.locator('label[for="w"]').innerText()).match(/#(\d+)/)[1];
+  await shot('vault-code');
+  await page.fill('#w', 'wrong'); await click('text=[ I WROTE IT DOWN ]'); await page.waitForSelector('text=doesn\'t match');
+  await page.fill('#w', code.split(' ')[ask - 1]); await click('text=[ I WROTE IT DOWN ]');
+  await page.waitForSelector('[data-hold="make"]'); await shot('vault-make');
+  await hold('[data-hold="make"]');
+  await page.waitForSelector('text=DEPOSIT · TESTNET', { timeout: 30000 });
+  const rmaster = QV.recoveryMaster(C.seedOf(code));
+  const settings = QV.settingsBytes({ rvk: QV.recoveryKey(rmaster, 0).vk, delay: QV.DAY, limits: [{ mint: QV.SOL_MINT, daily: 1_000_000_000n }, { mint: USDC.test, daily: 1_000_000n }] });
+  const VA = QV.vaultAddress(VAULT_PROG, QV.mainKey(master, 0).vk, settings).address;
+  const read = () => { const x = vm.getAccount(VA); return QV.parseVault({ lamports: BigInt(x.lamports), owner: x.programAddress, data: Uint8Array.from(x.data) }, VAULT_PROG); };
+  if (!vm.getAccount(VA).exists || !QV.recoveryControls(read(), rmaster)) fail('vault not created with the shown settings/recovery code');
+  step('vault: created with 1/day instant, 24h lock and a 12-word recovery code (address matches the settings)');
+
+  await page.fill('#amt', '0.5'); await shot('vault-deposit');
   await hold('[data-hold="seal"]');
   await page.waitForSelector('.vd.s-open', { timeout: 30000 }); await page.waitForTimeout(500); await shot('vault-open-in');
-  await page.waitForSelector('text=ONE-TIME KEY UNUSED', { timeout: 20000 }); await page.waitForTimeout(400); await shot('vault-sealed');
-  if (lam(v(0).address) !== rent + 500_000_000n) fail('vault 0 balance ' + lam(v(0).address));
-  step('vault: program address checked, vault #0 opened + 0.5 SOL sealed behind a one-time key');
+  await page.waitForSelector('text=KEY #0 UNUSED', { timeout: 20000 }); await page.waitForTimeout(400); await shot('vault-sealed');
+  if (lam(VA) !== rent + 500_000_000n) fail('vault balance ' + lam(VA));
+  await click('[data-go="qvIn"]'); await click('[data-act="pick"][data-id="spl:' + USDC.test + '"]'); await page.fill('#amt', '5'); await hold('[data-hold="seal"]');
+  await page.waitForSelector('text=KEY #0 UNUSED', { timeout: 30000 }); await page.waitForTimeout(400); await shot('vault-tokens');
+  if (tokOf(S.ataOf(VA, USDC.test)) !== 5_000_000n) fail('USDC not in the vault');
+  step('vault: 0.5 SOL and 5 USDC sealed');
 
   const bob = S.solAddress(C.randomBytes(32));
-  await click('[data-go="qvOut"]'); await page.fill('#to', bob); await page.fill('#amt', '0.2'); await shot('vault-withdraw');
+  await click('[data-go="qvOut"]'); await page.fill('#to', bob); await page.fill('#amt', '0.2'); await page.dispatchEvent('#amt', 'input'); await shot('vault-withdraw');
   await hold('[data-hold="open"]');
   await page.waitForSelector('.vd.moving', { timeout: 20000 }); await page.waitForTimeout(3600); await shot('vault-opening');
-  await page.waitForSelector('text=VAULT #1 · ONE-TIME KEY UNUSED', { timeout: 30000 }); await page.waitForTimeout(400); await shot('vault-after');
+  await page.waitForSelector('text=KEY #1 UNUSED', { timeout: 30000 }); await page.waitForTimeout(400); await shot('vault-after');
   if (lam(bob) !== 200_000_000n) fail('bob got ' + lam(bob));
-  if (lam(v(1).address) !== rent + 300_000_000n) fail('vault 1 holds ' + lam(v(1).address));
-  const p0 = QV.parseVault({ ...vm.getAccount(v(0).address), lamports: lam(v(0).address), owner: vm.getAccount(v(0).address).programAddress, data: Uint8Array.from(vm.getAccount(v(0).address).data) }, VAULT_PROG);
-  if (p0.state !== 'spent' || p0.next !== v(1).address) fail('vault 0 not tombstoned');
-  step('vault: 0.2 SOL withdrawn with a one-time signature verified on-chain; 0.3 SOL change sealed in vault #1, #0 retired');
+  if (read().seq !== 1n || !QV.controls(read(), master)) fail('key did not rotate');
+  step('vault: 0.2 SOL out at once (within today\'s 1 SOL), signed by one-time key #0, key #1 took over');
 
-  vm.airdrop(v(0).address, lamports(100_000_000n));
-  await click('[data-act="refresh"]'); await page.waitForSelector('text=[sweep]', { timeout: 15000 }); await shot('vault-stray');
-  await click('text=[sweep]'); await page.waitForSelector('text=ONE-TIME KEY UNUSED', { timeout: 20000 });
-  await page.waitForFunction(() => !document.body.innerText.includes('[sweep]'), null, { timeout: 15000 });
-  if (lam(v(1).address) !== rent + 400_000_000n) fail('stray not forwarded: ' + lam(v(1).address));
-  step('vault: 0.1 SOL sent to the retired vault forwarded down the chain');
+  await click('[data-go="qvOut"]'); await click('[data-act="pick"][data-id="spl:' + USDC.test + '"]'); await page.fill('#to', bob); await page.fill('#amt', '2'); await page.dispatchEvent('#amt', 'input');
+  await page.waitForSelector('text=waits 24h'); await shot('vault-request');
+  await hold('[data-hold="open"]');
+  await page.waitForSelector('text=WAITING', { timeout: 30000 }); await page.waitForTimeout(400); await shot('vault-waiting');
+  let p = read();
+  if (p.pending.length !== 1 || p.pending[0].amount !== 2_000_000n || p.pending[0].dest !== S.ataOf(bob, USDC.test) || p.pending[0].ready < Date.now() / 1000 + 86000) fail('USDC request not time-locked');
+  await click('[data-act="cancel"]'); await page.waitForFunction(() => !document.body.innerText.includes('WAITING'), null, { timeout: 30000 });
+  if (read().pending.length || read().seq !== 3n) fail('cancel failed');
+  step('vault: 2 USDC (over the 1/day instant) became a 24h request; cancelled with key #2');
 
-  await click('[data-go="swap"]'); await click('[data-go="xchain"]'); await page.waitForSelector('text=swaps stay on one chain'); await shot('xchain');
-  await click('text=[ GOT IT ]'); await click('[data-go="home"]'); await page.waitForTimeout(300);
+  await click('[data-go="qvOut"]'); await click('[data-act="pick"][data-id="spl:' + USDC.test + '"]'); await page.fill('#to', bob); await page.fill('#amt', '3'); await hold('[data-hold="open"]');
+  await page.waitForSelector('text=WAITING', { timeout: 30000 });
+  await click('[data-go="qvRecover"]'); await page.fill('#rc', code); await shot('vault-recover'); await click('[data-act="go0"]');
+  await page.waitForSelector('text=KEY #4 UNUSED', { timeout: 30000 });
+  if (read().pending.length || read().rseq !== 1n) fail('recovery cancel failed');
+  step('vault: recovery code cancelled a waiting request (as it would a thief\'s)');
+
+  await click('nav [data-go="settings"]'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v="0.5"]'); await shot('autoseal-cfg');
+  await click('[data-go="settings"]'); await click('nav [data-go="home"]'); await page.waitForSelector('text=[ seal it ]', { timeout: 20000 }); await shot('autoseal-home');
+  const before = lam(VA);
+  await click('text=[ seal it ]'); await page.waitForSelector('text=AUTO-SEAL'); await shot('autoseal-in'); await hold('[data-hold="seal"]');
+  await page.waitForSelector('text=KEY #4 UNUSED', { timeout: 30000 });
+  const solLeft = lam(me.sol);
+  if (lam(VA) <= before || solLeft > 520_000_000n + 20_000_000n || solLeft < 500_000_000n) fail(`auto-seal kept ${solLeft} outside`);
+  await click('nav [data-go="settings"]'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v=""]'); await click('[data-go="settings"]');
+  step('auto-seal: one tap moved everything over 0.5 SOL into the vault');
+
+  await click('nav [data-go="home"]'); await click('[data-go="receive"]'); await click('[data-arg="vault"]');
+  await page.waitForSelector(`text=${VA}`); await shot('receive-vault');
+  step('receive screen has a VAULT tab with the vault address');
+
+  await click('[data-go="home"]'); await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-go="xchain"]'); await page.waitForSelector('text=swaps stay on one chain'); await shot('xchain');
+  await click('text=[ GOT IT ]'); await click('nav [data-go="home"]'); await page.waitForTimeout(300);
   step('swap screen explains why there are no cross-chain swaps');
 }
 
@@ -437,7 +484,14 @@ await click('[data-go="log"]'); await page.waitForTimeout(200); await shot('log-
 // ---- swaps (mainnet) ----
 const toHome = async () => { await click('[data-go="home"]'); await page.waitForSelector('text=MAINNET · REAL MONEY'); await page.waitForTimeout(1200); };
 await toHome();
-await click('nav [data-go="swap"]'); await page.waitForSelector('text=[ GET QUOTE ]'); await page.waitForSelector('.quick button'); await page.waitForTimeout(300);
+await click('nav [data-go="market"]'); await page.waitForSelector('text=MOST TRADED'); await page.waitForSelector('[data-act="open"]', { timeout: 15000 }); await page.waitForTimeout(300); await shot('market');
+await page.fill('#q', 'bonk'); await page.press('#q', 'Enter'); await page.waitForSelector('[data-act="open"]'); await click('[data-act="open"]');
+await page.waitForSelector('text=verified by jupiter'); for (const want of ['supply is fixed', "can't be frozen", 'deep liquidity']) if (!(await page.locator(`text=${want}`).count())) fail('token page missing ' + want);
+await page.waitForTimeout(300); await shot('token');
+await click('[data-act="buy"]'); await page.waitForSelector('text=[ GET QUOTE ]');
+if ((await page.inputValue('#stt')) !== 'spl:DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263') fail('buy did not pick the token');
+step('trade: market list, token search, safety facts, BUY opens a SOL → BONK swap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.waitForSelector('text=[ GET QUOTE ]'); await page.waitForSelector('.quick button'); await page.waitForTimeout(300);
 await click('.quick button >> text=$5');
 if ((await page.inputValue('#amt')) !== '0.05') fail('quick $5 should fill 0.05 SOL, got ' + (await page.inputValue('#amt')));
 await page.fill('#amt', '0.1'); await shot('swap');
@@ -447,14 +501,14 @@ await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { time
 if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 10_000_000n) fail('jupiter swap: USDC not received');
 step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arrived)');
 await toHome();
-await click('nav [data-go="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await shot('swap-review-eth');
 if (!(await page.locator('text=kyberswap router').count())) fail('router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
 if (eth.main.tok[ERC_USDC.main]?.[me.eth0] !== 30_000_000n) fail('kyber swap: USDC not received');
 step('swap ETH → USDC via kyberswap (30 USDC arrived)');
 await toHome();
-await click('nav [data-go="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-act="chain"][data-c="eth"]'); await page.waitForSelector('text=kyberswap');
 await page.selectOption('#sf', 'erc20:' + ERC_USDC.main); await page.waitForTimeout(200);
 await page.fill('#amt', '5'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW');
 if (!(await page.locator('text=approves exactly 5 USDC, not unlimited').count())) fail('no exact approval');

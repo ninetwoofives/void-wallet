@@ -13,7 +13,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -105,7 +105,7 @@ function render(html, a = {}) {
   const f = $('[autofocus]'); if (f) f.focus();
 }
 const top = (back, label, size = 28) => `<div class="top"><button type="button" class="lnk" data-go="${back}" aria-label="Back">[ &lt; ]</button><span class="sm">${label}</span>${size ? hole('idle', size) : '<span style="width:28px"></span>'}</div>`;
-const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['qvault', 'VAULT'], ['swap', 'SWAP'], ['nfts', 'NFTS'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
+const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['nfts', 'NFTS'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 const err = (id = 'err') => `<div class="err" id="${id}" role="alert"></div>`;
 const setErr = (msg, id = 'err') => { const e = document.getElementById(id); if (e) e.textContent = msg || ''; };
 
@@ -373,25 +373,28 @@ const SCREENS = {
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><span class="sm mut">${isMain() ? 'MAINNET · REAL MONEY' : 'TESTNET · NO VALUE'}</span><button type="button" class="lnk sm" data-act="hide">[ ${hideBal ? 'show' : 'hide'} ]</button></div>
       <div class="list" style="margin-top:4px">${rows}</div>
       ${ex.fixes.length ? `<button type="button" class="lnk red xs" data-go="shield" style="display:flex;justify-content:space-between;margin-top:10px"><span>! ${ex.fixes.length} exposed key${ex.fixes.length > 1 ? 's' : ''}</span><span>[ fix ]</span></button>` : ''}
+      ${sealExcess() > 0n ? `<button type="button" class="lnk xs" data-act="seal" style="display:flex;justify-content:space-between;margin-top:8px"><span>&gt; ${sol9(sealExcess(), 3)} SOL over your ${esc(sealTxt())}</span><span class="red">[ seal it ]</span></button>` : ''}
       ${B.err?.any ? `<button type="button" class="lnk red xs" data-act="refresh" style="display:flex;justify-content:space-between;margin-top:8px"><span>! ${esc(B.err.what)} unreachable</span><span>[ retry ]</span></button>` : ''}
       <div class="grow"></div>
       <div class="row3" style="margin-top:12px"><button type="button" class="btn" data-go="send">[ SEND ]</button><button type="button" class="btn" data-go="receive">[ RECV ]</button><button type="button" class="btn" data-go="shield">[ SHIELD ]</button></div>
     </div>${nav('home')}`, {
       hide() { hideBal = !hideBal; go('home'); },
       refresh() { refresh(true); },
+      seal() { go('qvIn', { id: 'sol', amount: String(sealExcess()), seal: true }); },
       async lockNow() { setHole('collapse'); await sleep(900); await lock(); go('lock'); },
     });
     if (!B.loading && (B.at == null || Date.now() - B.at > 20000)) refresh();
   },
 
   receive(c = 'sol') {
+    if (c === 'vault') return SCREENS.recvVault();
     const addr = c === 'btc' ? btcReceive() : W[c];
     const qr = qrcode(0, 'M'); qr.addData(addr); qr.make();
     const ex = exposure();
     const note = { sol: 'tokens (USDC…) use this address too.', eth: 'ERC-20 tokens use this address too.', btc: 'a new address each time keeps your key hidden.' }[c];
     render(`<div class="scr">
       ${top('home', 'RECEIVE · ' + N().label)}
-      <div class="tabs" style="margin-top:10px;justify-content:center">${['sol', 'eth', 'btc'].map((k) => `<button type="button" data-go="receive" data-arg="${k}" class="${c === k ? 'on' : ''}">${FEE_SYM[k]}</button>`).join('')}</div>
+      ${recvTabs(c)}
       <div class="qr" style="margin-top:16px">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
       <div class="addr" style="margin-top:12px" id="addr">${esc(addr)}</div>
       <div class="row2" style="margin-top:10px"><button type="button" class="btn small" data-act="copy">[ COPY ]</button>
@@ -408,6 +411,19 @@ const SCREENS = {
         catch (e) { setHole('glitch'); setErr('faucet said no: ' + e.message.slice(0, 80)); }
       },
       async fresh() { await useFreshEth(); go('receive', 'eth'); },
+    });
+  },
+
+  recvVault() {
+    const addr = qvAddr();
+    const body = addr ? (() => { const qr = qrcode(0, 'M'); qr.addData(addr); qr.make(); return `
+      <div class="qr" style="margin-top:16px">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
+      <div class="addr" style="margin-top:12px">${esc(addr)}</div>
+      <div class="row2" style="margin-top:10px"><button type="button" class="btn small" data-act="copy">[ COPY ]</button><button type="button" class="btn small" data-go="qvault">[ OPEN VAULT ]</button></div>
+      <p class="xs mut" style="margin:auto 0 0;text-align:center">SOL sent here lands behind your quantum-safe key. solana only. some wallets won't send tokens to a vault address: send SOL, or deposit tokens from void.</p>`; })()
+      : `<p class="xs mut" style="margin:30px 0 0;text-align:center">no vault yet. build one and people can pay straight into it.</p><div class="grow"></div><button type="button" class="btn" data-go="qvault">[ GO TO VAULT ]</button>`;
+    render(`<div class="scr">${top('home', 'RECEIVE · ' + N().label)}${recvTabs('vault')}${body}</div>`, {
+      async copy() { await navigator.clipboard.writeText(addr); setHole('pulsar'); toast('vault address copied'); },
     });
   },
 
@@ -555,6 +571,7 @@ const SCREENS = {
         ${item('tokens', 'ethereum tokens')}
         ${item('sites', 'connected sites')}
         ${item('qvcfg', 'vault program')}
+        ${item('sealcfg', 'auto-seal', '', `${esc(sealTxt() || 'off')} &gt;`)}
         ${item('swapcfg', 'swap settings')}
         ${item('pq', 'quantum identity')}
         ${item('rpc', 'own node')}
@@ -1264,13 +1281,22 @@ const APPROVE = {
   },
 };
 
+// ---------- market ----------
+let MK = { key: '', at: 0, list: [] };
+const pxTxt = (p) => (p == null ? '—' : p >= 1 ? '$' + p.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 }) : p <= 0 ? '$0' : '$' + p.toFixed(Math.min(14, 3 - Math.floor(Math.log10(p)))));
+const pctTxt = (v) => (v == null ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 1) + '%');
+const mktRows = (list) => (list.length ? list.map((x, i) => `<button type="button" class="li btnrow" data-act="open" data-i="${i}" style="min-height:38px"><span class="k" style="font-size:12.5px;width:auto;min-width:62px">${esc(x.sym.slice(0, 10))}</span><span class="v xs ${x.verified ? 'mut' : 'red'}" style="flex:1">${x.verified ? '' : '! '}${esc(x.name.slice(0, 16))}</span><span style="font-size:12px">${pxTxt(x.price)}</span><span class="xs ${x.ch.h24 != null && x.ch.h24 < 0 ? 'red' : ''}" style="width:54px;text-align:right">${pctTxt(x.ch.h24)}</span></button>`).join('')
+  : '<p class="xs mut" style="text-align:center;margin:24px 0">nothing found.</p>');
+
 // ---------- swaps ----------
-function swapList(chain) {
+function swapList(chain, extra) {
   const n = net(), bal = (id) => assetById(id)?.balance ?? 0n;
   if (chain === 'sol') {
     const list = [{ id: 'sol', sym: 'SOL', mint: SW.WSOL, decimals: 9, cg: 'solana' }];
     for (const [m, k] of Object.entries(KNOWN_SPL[n])) if (m !== SW.WSOL) list.push({ id: 'spl:' + m, sym: k.sym, mint: m, decimals: k.decimals, cg: k.cg });
     for (const a of B.assets) if (a.kind === 'spl' && a.mint !== SW.WSOL && !list.some((x) => x.id === a.id)) list.push({ id: a.id, sym: a.sym, mint: a.mint, decimals: a.decimals, cg: a.cg, unknown: a.unknown });
+    if (extra && extra.mint !== SW.WSOL && !list.some((x) => x.mint === extra.mint)) list.push({ id: 'spl:' + extra.mint, sym: extra.sym, mint: extra.mint, decimals: extra.decimals, unknown: !extra.verified, px: extra.price });
+    if (extra) for (const x of list) if (x.mint === extra.mint && x.px == null && !x.cg) x.px = extra.price; // market price for tokens coingecko doesn't list
     return list.map((x) => ({ ...x, chain, balance: bal(x.id) }));
   }
   const list = [{ id: 'eth', sym: 'ETH', addr: SW.ETH_NATIVE, decimals: 18, cg: 'ethereum' }];
@@ -1280,7 +1306,7 @@ function swapList(chain) {
 async function planSwap(from, to, amount) {
   const checks = [], slip = settings.slip; let block = '';
   if (isMain()) B.px = await prices().catch(() => B.px ?? null);
-  const usdIn = from.cg && B.px?.[from.cg] != null ? (Number(amount) / 10 ** from.decimals) * B.px[from.cg] : null;
+  const usdIn = from.cg && B.px?.[from.cg] != null ? (Number(amount) / 10 ** from.decimals) * B.px[from.cg] : from.px != null ? (Number(amount) / 10 ** from.decimals) * from.px : null;
   if (to.unknown) checks.push([false, 'buying an unknown token · check the address']);
   let p;
   if (from.chain === 'sol') {
@@ -1379,16 +1405,16 @@ Object.assign(SCREENS, {
         <button type="button" class="lnk xs" data-go="xchain" style="margin-top:12px;text-align:left">[ why no swaps between chains? ]</button>
         <div class="grow"></div>
         <button type="button" class="btn" data-go="net">[ NETWORK SETTINGS ]</button>
-      </div>${nav('swap')}`);
+      </div>${nav('market')}`);
     }
     const st = { chain: 'sol', from: 'sol', to: null, amt: '', ...(a && typeof a === 'object' ? a : {}) };
-    const list = swapList(st.chain);
+    const list = swapList(st.chain, st.extra);
     if (!list.some((x) => x.id === st.from)) st.from = list[0].id;
     if (!st.to || st.to === st.from || !list.some((x) => x.id === st.to)) st.to = (list.find((x) => x.id !== st.from && x.sym === 'USDC') || list.find((x) => x.id !== st.from)).id;
     const from = list.find((x) => x.id === st.from);
     const opt = (sel) => list.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(x.sym)}${x.unknown ? ' · unknown' : ''}${x.balance > 0n ? ' · ' + fmtA(x, x.balance) : ''}</option>`).join('');
     render(`<form class="scr" data-form="swap" autocomplete="off">
-      <div class="top"><span class="mini">SWAP</span><button type="button" class="lnk xs" data-go="swapcfg">[ slippage ${settings.slip / 100}% ]</button></div>
+      <div class="top"><span class="mini">SWAP</span><button type="button" class="lnk xs" data-go="market">[ market ]</button><button type="button" class="lnk xs" data-go="swapcfg">[ slippage ${settings.slip / 100}% ]</button></div>
       <div class="tabs" style="margin-top:10px;justify-content:center">${['sol', 'eth'].map((k) => `<button type="button" data-act="chain" data-c="${k}" class="${st.chain === k ? 'on' : ''}">${k.toUpperCase()}</button>`).join('')}<button type="button" data-go="xchain" title="why not between chains?">SOL⇄ETH ?</button></div>
       <label class="f" for="sf" style="display:flex;justify-content:space-between"><span>FROM</span><button type="button" class="lnk" data-act="max">bal ${fmtA(from, from.balance)} [ max ]</button></label>
       <select class="in" id="sf">${opt(st.from)}</select>
@@ -1401,7 +1427,7 @@ Object.assign(SCREENS, {
       <div class="grow"></div>
       <p class="xs mut" style="margin:0 0 8px">${st.chain === 'sol' ? 'jupiter' : 'kyberswap'} · ${limitTxt()}</p>
       <button class="btn">[ GET QUOTE ]</button>
-    </form>${nav('swap')}`, {
+    </form>${nav('market')}`, {
       chain(b) { go('swap', { chain: b.dataset.c }); },
       quick(b) { $('#amt').value = fmtA(from, quickUnits(from, +b.dataset.v), from.decimals); showUsd(); },
       max() {
@@ -1425,6 +1451,64 @@ Object.assign(SCREENS, {
     $('#stt').addEventListener('change', (e) => { st.to = e.target.value; });
     $('#amt').addEventListener('input', showUsd);
     if (B.at == null && !B.loading) refresh().then(() => { if (screen === 'swap') go('swap', { ...st, to: $('#stt')?.value || st.to, amt: $('#amt')?.value || '' }); });
+  },
+
+  // ---- market: search any Solana token, see price, 24h move and safety facts ----
+  async market(a = {}) {
+    const st = { q: '', kind: 'toporganicscore', ...(a && typeof a === 'object' ? a : {}) };
+    const key = st.q ? 'q:' + st.q.toLowerCase() : st.kind;
+    const paint = (body) => render(`<form class="scr" data-form="mkt" autocomplete="off" style="padding-bottom:10px">
+      <div class="top"><span class="mini">TRADE</span><button type="button" class="lnk xs" data-act="swap">[ swap ]</button></div>
+      <input class="in" id="q" placeholder="search name, ticker or address" value="${esc(st.q)}" spellcheck="false" style="margin-top:10px">
+      ${st.q ? '' : `<div class="seg" style="margin-top:8px">${[['toporganicscore', 'TOP'], ['toptrending', 'TRENDING'], ['toptraded', 'MOST TRADED']].map(([k, l]) => `<button type="button" data-act="kind" data-k="${k}" class="${st.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>`}
+      <div class="list" style="margin-top:6px">${body}</div>
+      <div class="grow"></div>
+      <p class="xs mut" style="margin:8px 0 0">prices from jupiter · solana tokens · ${isMain() ? 'tap one to buy or sell' : 'buying runs on mainnet'}</p>
+    </form>${nav('market')}`, {
+      submit() { const q = $('#q').value.trim(); go('market', { ...st, q }); },
+      kind(b) { go('market', { kind: b.dataset.k }); },
+      swap() { go('swap'); },
+      open(b) { go('tok', MK.list[+b.dataset.i]); },
+    });
+    if (MK.key === key && Date.now() - MK.at < 60000) return paint(mktRows(MK.list));
+    paint('<p class="xs mut" style="text-align:center;margin:24px 0">loading…</p>');
+    try {
+      const api = SW.jupTokens();
+      const list = st.q ? await api.search(st.q) : await api.top(st.kind, 25);
+      MK = { key, at: Date.now(), list: list.filter((x) => x.mint !== SW.WSOL || !st.q).slice(0, 25) };
+      if (screen === 'market') paint(mktRows(MK.list));
+    } catch (e) {
+      if (screen === 'market') paint(`<p class="xs red" style="text-align:center;margin:24px 0">! market unreachable: ${esc(e.message.slice(0, 60))}</p>`);
+    }
+  },
+
+  tok(t) {
+    if (!t?.mint) return go('market');
+    const held = B.assets.find((x) => x.mint === t.mint || (t.mint === SW.WSOL && x.id === 'sol'));
+    const cells = [['5m', t.ch.m5], ['1h', t.ch.h1], ['6h', t.ch.h6], ['24h', t.ch.h24]];
+    const big = (v) => (v == null ? '—' : v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'b' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'm' : v >= 1e3 ? '$' + (v / 1e3).toFixed(1) + 'k' : '$' + v.toFixed(0));
+    const extra = { mint: t.mint, sym: t.sym, decimals: t.decimals, verified: t.verified, price: t.price };
+    render(`<div class="scr">
+      ${top('market', esc(t.sym.toUpperCase()), 0)}
+      <div style="text-align:center;margin-top:10px"><div class="xs mut">${esc(t.name)}${t.verified ? '' : ' · <span class="red">unverified</span>'}</div>
+      <div style="font-size:26px;font-weight:500;margin-top:4px">${pxTxt(t.price)}</div></div>
+      <div class="chg">${cells.map(([k, v]) => `<div><span class="xs mut">${k}</span><b class="${v != null && v < 0 ? 'red' : ''}">${pctTxt(v)}</b></div>`).join('')}</div>
+      <div class="list" style="margin-top:8px">
+        <div class="li"><span class="k">mcap</span><span class="v" style="flex:1;text-align:right">${big(t.mcap)}</span></div>
+        <div class="li"><span class="k">liquidity</span><span class="v" style="flex:1;text-align:right">${big(t.liq)}</span></div>
+        <div class="li"><span class="k">24h vol</span><span class="v" style="flex:1;text-align:right">${big(t.vol24)}</span></div>
+        <div class="li"><span class="k">holders</span><span class="v" style="flex:1;text-align:right">${t.holders != null ? t.holders.toLocaleString('en-US') : '—'}</span></div>
+        <div class="li"><span class="k">mint</span><button type="button" class="lnk v" data-act="copy" style="flex:1;text-align:right">${short(t.mint)} [copy]</button></div>
+      </div>
+      ${checksHtml(SW.tokenFlags(t))}
+      <div class="grow"></div>
+      ${isMain() ? `<div class="row2" style="margin-top:12px"><button type="button" class="btn hot" data-act="buy">[ BUY ]</button><button type="button" class="btn" data-act="sell" ${held?.balance > 0n ? '' : 'disabled'}>[ SELL ]</button></div>`
+        : '<button type="button" class="btn" data-go="net" style="margin-top:12px">[ TRADING RUNS ON MAINNET ]</button>'}
+    </div>`, {
+      async copy() { await navigator.clipboard.writeText(t.mint); toast('mint copied'); },
+      buy() { go('swap', t.mint === SW.WSOL ? { chain: 'sol', from: (B.assets.find((x) => x.sym === 'USDC' && x.chain === 'sol') || {}).id || 'sol', to: 'sol' } : { chain: 'sol', from: 'sol', to: 'spl:' + t.mint, extra }); },
+      sell() { go('swap', t.mint === SW.WSOL ? { chain: 'sol', from: 'sol' } : { chain: 'sol', from: 'spl:' + t.mint, to: 'sol', extra }); },
+    });
   },
 
   swapReview(p) {
@@ -1608,10 +1692,19 @@ Object.assign(SCREENS, {
   },
 });
 // ---------- the quantum vault (program/src/lib.rs, src/vault.js) ----------
-let QVS = null; // last scan: { net, at, scan, rent, prior }
+// One vault per wallet. Each action is signed once by key #seq, which names
+// key #seq+1. Small amounts leave at once (a daily allowance per asset);
+// bigger ones wait out the time lock and can be cancelled meanwhile.
+let QVS = null; // last scan: { net, prog, at, address, p, rent, assets, prior, mine }
 const qvProgram = () => (settings.vaultProgram?.[net()] || '').trim();
 const qvMaster = () => W._qv || (W._qv = QV.vaultMaster(W.seed));
+const qvSlot = () => net() + ':' + qvProgram();
+const qvAddr = () => M().qvAddr?.[qvSlot()] || '';
+async function setQvAddr(a) { M().qvAddr ||= {}; if (a) M().qvAddr[qvSlot()] = a; else delete M().qvAddr[qvSlot()]; await saveMeta(); }
 const sol9 = (l, f = 4) => C.formatUnits(BigInt(l), 9, f);
+const nowS = () => Math.floor(Date.now() / 1000);
+const span = (s) => (s <= 0 ? 'ready' : s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`);
+const delayTxt = (s) => (s % 86400 === 0 ? s / 86400 * 24 + 'h' : span(s));
 const door = (state, label = '', w = 312) => vaultDoor(state === 'spin' ? 'sealed' : state, label, w);
 // sealed / open / empty / alert / none switch at once; 'unlock' and 'lock'
 // play the mechanism; 'spin' dials the combination while work happens.
@@ -1630,19 +1723,44 @@ async function tapDoor() {
   if ($('#vd') === d) await playDoor(d, 'lock');
 }
 
+// what the vault holds: SOL above its rent, plus every token account it owns
+function vaultAssets(p, toks, rent) {
+  const n = net();
+  return [
+    { id: 'sol', sym: 'SOL', mint: QV.SOL_MINT, decimals: 9, cg: 'solana', balance: p.lamports > rent ? p.lamports - rent : 0n, token: null },
+    ...toks.map((t) => {
+      const k = KNOWN_SPL[n][t.mint];
+      return { id: 'spl:' + t.mint, sym: k?.sym || t.mint.slice(0, 4) + '…', mint: t.mint, decimals: t.decimals, cg: k?.cg, balance: t.balance, unknown: !k, token: { account: t.account, program: t.program, mint: t.mint } };
+    }),
+  ];
+}
+const qvAsset = (st, x) => st.assets.find((a) => (x.token || x.src) ? a.token?.account === (x.src || x.token.account) : a.id === 'sol') || null;
+
 async function qvScan(force) {
   const prog = qvProgram();
   if (!prog) return null;
   if (!force && QVS && QVS.net === net() && QVS.prog === prog && Date.now() - QVS.at < 15000) return QVS;
   const rpc = R.sol();
-  const [scan, rent] = await Promise.all([QV.scan(rpc, qvMaster(), prog), rpc.call('getMinimumBalanceForRentExemption', [QV.VAULT_LEN]).then(BigInt)]);
-  const local = M().qvPending?.[prog];
-  let prior = null;
-  if (scan.current) {
-    prior = await QV.priorSpend(rpc, prog, scan.current.v.address).catch(() => null);
-    if (!prior && local && local.n === scan.current.v.n) prior = local;
+  const rent = await rpc.call('getMinimumBalanceForRentExemption', [QV.VAULT_LEN]).then(BigInt);
+  let address = qvAddr();
+  if (!address) { // restored wallet: look for a vault this wallet made or took over
+    const found = await QV.findVaults(rpc, prog, W.sol, qvMaster(), 200).catch(() => []);
+    if (found.length) { address = found[0].address; await setQvAddr(address); }
   }
-  QVS = { net: net(), prog, at: Date.now(), scan, rent, prior };
+  let p = { state: 'none', lamports: 0n }, assets = [], prior = null, mine = false;
+  if (address) {
+    const [acct] = await rpc.multi([address]);
+    p = QV.parseVault(acct, prog);
+    if (p.state === 'active') {
+      assets = vaultAssets(p, await rpc.tokens(address).catch(() => []), rent);
+      mine = QV.controls(p, qvMaster());
+      if (mine) {
+        const local = M().qvPending?.[address];
+        prior = local && String(local.seq) === String(p.seq) ? local : await QV.priorMessage(rpc, prog, address, p.vk, p.seq).catch(() => null);
+      }
+    }
+  }
+  QVS = { net: net(), prog, at: Date.now(), address, p, rent, assets, prior, mine };
   return QVS;
 }
 
@@ -1656,16 +1774,37 @@ async function confirmSol(sig, secs = 60) {
   }
   throw new Error('not confirmed yet · check the log');
 }
-
 async function simulateOrThrow(tx) {
   const sim = await R.sol().simulate(tx);
   if (sim.err) {
-    const logs = (sim.logs || []).join(' ');
-    const code = /custom program error: 0x(\w+)/.exec(logs)?.[1];
-    const why = { 1: 'bad one-time signature', 2: 'vault already spent', 3: 'next vault not ready', 4: 'amount too large' }[code ? parseInt(code, 16) : 0];
-    throw new Error(why || 'simulation failed: ' + JSON.stringify(sim.err).slice(0, 80));
+    const code = /custom program error: 0x(\w+)/.exec((sim.logs || []).join(' '))?.[1];
+    throw new Error(QV.ERR[code ? parseInt(code, 16) : 0] || 'simulation failed: ' + JSON.stringify(sim.err).slice(0, 80));
   }
   return sim;
+}
+const sendPlain = async (ixs) => {
+  const rpc = R.sol(), t = QV.signAll(S.compileMessage(W.sol, ixs, await rpc.blockhash()), { [W.sol]: W.solPriv });
+  await simulateOrThrow(t.tx); await rpc.send(t.tx); await confirmSol(t.signature);
+  return t;
+};
+
+// The one place key #seq signs. Its message is saved BEFORE it leaves this
+// popup, so whatever happens next (failed send, crash, restore elsewhere)
+// the key can only ever send that same message again. Main-key transactions
+// are never simulated: a simulation would hand the signature to the node.
+// The checks the program makes are done here first instead.
+async function qvSendMain(m, token = null) {
+  const st = QVS, rpc = R.sol();
+  if (st.prior && !QV.sameMessage(st.prior, m)) throw new Error('this key already signed something else · finish that first');
+  const cuPrice = isMain() && !token ? await rpc.priorityFee().catch(() => 0n) : 0n;
+  const base = { payer: W.sol, payerPriv: W.solPriv, program: st.prog, vault: st.address, master: qvMaster(), seq: st.p.seq, blockhash: await rpc.blockhash() };
+  const t = m.kind === 'cancel' ? QV.cancelTx({ ...base, slot: m.slot }) : QV.spendTx({ ...base, mode: m.mode, dest: m.dest, amount: BigInt(m.amount), token, cuPrice });
+  M().qvPending ||= {}; M().qvPending[st.address] = t.intent; await saveMeta();
+  st.prior = t.intent;
+  await rpc.send(t.tx);
+  await confirmSol(t.signature);
+  delete M().qvPending[st.address]; await saveMeta();
+  return t;
 }
 
 Object.assign(SCREENS, {
@@ -1673,102 +1812,214 @@ Object.assign(SCREENS, {
     const prog = qvProgram();
     const shell = (doorState, label, body, acts = {}) => render(`<div class="scr" style="padding-bottom:12px">
       <div class="top"><span class="mini">VAULT <span class="xs ${isMain() ? 'red' : 'mut'}" style="font-weight:400">${N().label}</span></span><button type="button" class="lnk xs" data-act="refresh">[ refresh ]</button></div>
-      <div style="margin-top:6px">${door(doorState, label)}</div>${body}</div>${nav('qvault')}`, { tapDoor, refresh() { QVS = null; go('qvault'); }, ...acts });
+      <div style="margin-top:6px">${door(doorState, label, 264)}</div>${body}</div>${nav('qvault')}`, { tapDoor, refresh() { QVS = null; go('qvault'); }, ...acts });
     if (!prog) {
       return shell('none', 'NO PROGRAM', `
         <h1 style="margin-top:16px;text-align:center"><b>&gt;</b> vault not set up</h1>
         <p class="xs mut" style="text-align:center;margin:6px 0 0">the vault program isn't on ${esc(N().sol.name)} yet. deploy it once, then paste its address.</p>
         <div class="grow"></div><button type="button" class="btn" data-go="qvcfg">[ SET UP ]</button>`);
     }
-    if (!QVS || QVS.net !== net() || QVS.prog !== prog) { shell('sealed', 'SCANNING', '<p class="xs mut" style="text-align:center;margin-top:16px">reading your vaults…</p>'); setDoor('spin'); }
+    if (!QVS || QVS.net !== net() || QVS.prog !== prog) { shell('sealed', 'SCANNING', '<p class="xs mut" style="text-align:center;margin-top:16px">reading your vault…</p>'); setDoor('spin'); }
     let st;
     try { st = await qvScan(); } catch (e) {
       if (screen !== 'qvault') return;
       return shell('alert', 'UNREACHABLE', `<p class="xs red" style="text-align:center;margin-top:14px">! ${esc(e.message.slice(0, 90))}</p><div class="grow"></div><button type="button" class="btn" data-act="refresh">[ RETRY ]</button>`);
     }
     if (screen !== 'qvault') return;
-    const { scan, rent, prior } = st, cur = scan.current;
-    const held = cur ? cur.lamports - rent : 0n;
-    const stray = scan.stray.reduce((s, x) => s + x.lamports - rent, 0n);
-    const pq = (s) => `<div class="li"><span class="k">${s[0]}</span><span class="v ${s[2] ? 'red' : ''}" style="flex:1;text-align:right">${s[1]}</span></div>`;
-    if (!cur) {
-      return shell('empty', 'EMPTY', `
-        <div class="vbal">0 SOL</div><div class="vnum">NO VAULT YET</div>
-        <p class="xs mut" style="text-align:center;margin:10px 0 0">sol in the vault sits behind a hash-based key. quantum computers can't reverse it.</p>
-        <div class="grow"></div><button type="button" class="btn hot" data-go="qvIn">[ OPEN + DEPOSIT ]</button>`);
+    const { p, prior } = st;
+    if (p.state !== 'active') {
+      return shell('empty', 'NO VAULT', `
+        <p class="xs mut" style="text-align:center;margin:10px 0 0">${p.state === 'foreign' ? '! the saved address is not a vault. ' : ''}coins in the vault sit behind hash-based keys. quantum computers can't reverse them. big withdrawals wait ${delayTxt(QV.DAY)} so a thief can't rush them out.</p>
+        <div class="grow"></div>
+        <button type="button" class="btn hot" data-go="qvNew">[ CREATE VAULT ]</button>
+        <button type="button" class="lnk xs mut" data-go="qvRecover" style="margin:10px auto 0;display:block">[ recover a vault ]</button>`);
     }
+    if (!st.mine) {
+      return shell('alert', 'LOCKED OUT', `
+        <h1 style="margin-top:14px;text-align:center"><b>&gt;</b> this phrase no longer controls it</h1>
+        <p class="xs mut" style="text-align:center;margin:6px 0 0">someone used your phrase, or the vault moved to another wallet. ${p.hasRecovery ? 'your recovery code can cancel every request and take it back.' : 'it has no recovery code.'}</p>
+        <div class="grow"></div>
+        ${p.hasRecovery ? '<button type="button" class="btn hot" data-go="qvRecover">[ USE RECOVERY CODE ]</button>' : ''}`);
+    }
+    const now = nowS();
+    const total = st.assets.reduce((s, a) => s + (usdOf(a) || 0), 0);
+    const rows = st.assets.filter((a) => a.id === 'sol' || a.balance > 0n).map((a) => {
+      const left = QV.instantLeft(p, a.mint, now);
+      return `<div class="li"><span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v xs mut">${left > 0n ? fmtA(a, left) + ' instant' : 'time-locked'}</span><span style="font-size:13px">${hideBal ? '•••' : fmtA(a, a.balance)}</span></div>`;
+    }).join('');
+    const pend = p.pending.map((x) => {
+      const a = qvAsset(st, x), left = x.ready - now;
+      return `<div class="li" style="gap:8px"><span class="k xs ${left > 0 ? 'red' : ''}" style="width:auto">${left > 0 ? span(left) : 'READY'}</span><span class="v xs" style="flex:1">${a ? fmtA(a, x.amount) + ' ' + esc(a.sym) : x.amount} → ${esc(short(x.dest))}</span>
+        ${left > 0 ? `<button type="button" class="lnk xs red" data-act="cancel" data-slot="${x.slot}" ${prior ? 'disabled' : ''}>[cancel]</button>` : `<button type="button" class="lnk xs" data-act="release" data-slot="${x.slot}">[release]</button>`}</div>`;
+    }).join('');
+    const priorTxt = prior && (prior.kind === 'cancel' ? 'a cancel' : `${fmtA(qvAsset(st, prior) || { decimals: 9 }, BigInt(prior.amount))} ${esc(qvAsset(st, prior)?.sym || '')} → ${esc(short(prior.dest))}`);
     shell(prior ? 'alert' : 'sealed', prior ? 'UNFINISHED' : 'SEALED', `
-      <button type="button" class="vbal big" data-act="hide" style="display:block;margin:6px auto 0">${hideBal ? '••••' : sol9(held)} SOL</button>
-      <div class="vnum">VAULT #${cur.v.n} · ONE-TIME KEY UNUSED</div>
-      <div class="list" style="margin-top:8px">
-        ${pq(['address', `<button type="button" class="lnk" data-act="copy">${short(cur.v.address)} [copy]</button>`])}
-        ${pq(['quantum', prior ? 'key revealed · finish the send' : 'hash-based · nothing to break', !!prior])}
-        ${stray > 0n ? pq(['stray', `${sol9(stray)} SOL on old vaults <button type="button" class="lnk red" data-act="sweep">[sweep]</button>`, true]) : ''}
-      </div>
-      ${prior ? `<p class="xs red" style="margin:8px 0 0">! a send from this vault was signed but didn't land. it can only go out exactly as signed: ${sol9(prior.amount)} SOL → ${short(prior.recipient)}.</p>` : ''}
+      <button type="button" class="vbal big" data-act="hide" style="display:block;margin:2px auto 0">${hideBal ? '••••' : isMain() && B.px ? usd(total) : sol9(st.assets[0].balance) + ' SOL'}</button>
+      <div class="vnum">KEY #${p.seq} UNUSED · ${delayTxt(p.delay)} LOCK${p.hasRecovery ? ' · RECOVERY ON' : ''}</div>
+      <div class="list" style="margin-top:4px">${rows}</div>
+      ${pend ? `<div class="sm mut" style="margin-top:8px">WAITING</div><div class="list">${pend}</div>` : ''}
+      ${prior ? `<p class="xs red" style="margin:8px 0 0">! key #${p.seq} signed ${priorTxt} but it didn't land. it can only go out exactly as signed.</p>` : ''}
       <div class="grow"></div>
-      ${prior ? `<button type="button" class="btn hot" data-act="finish" style="margin-top:12px">[ FINISH THAT SEND ]</button>`
-        : `<div class="row2" style="margin-top:12px"><button type="button" class="btn" data-go="qvIn">[ DEPOSIT ]</button><button type="button" class="btn" data-go="qvOut" ${held > 0n ? '' : 'disabled'}>[ WITHDRAW ]</button></div>`}`, {
+      ${prior ? '<button type="button" class="btn hot" data-act="finish" style="margin-top:10px">[ FINISH IT ]</button>'
+        : `<div class="row2" style="margin-top:10px"><button type="button" class="btn" data-go="qvIn">[ DEPOSIT ]</button><button type="button" class="btn" data-go="qvOut">[ WITHDRAW ]</button></div>`}
+      <div style="display:flex;justify-content:space-between;margin-top:8px"><button type="button" class="lnk xs mut" data-act="copy">${short(st.address)} [ copy ]</button>${p.hasRecovery ? '<button type="button" class="lnk xs mut" data-go="qvRecover">[ recovery ]</button>' : ''}</div>`, {
       hide() { hideBal = !hideBal; go('qvault'); },
-      async copy() { await navigator.clipboard.writeText(cur.v.address); toast('vault address copied'); },
-      async sweep() {
-        setDoor('spin', 'FORWARDING');
+      async copy() { await navigator.clipboard.writeText(st.address); toast('vault address copied'); },
+      finish() { return prior.kind === 'cancel' ? this.cancel({ dataset: { slot: prior.slot } }) : go('qvOut', { resend: prior }); },
+      async cancel(b) {
+        const slot = +b.dataset.slot;
+        setDoor('spin', 'CANCELLING');
         try {
-          const ixs = scan.stray.map((x) => QV.vix.forward(prog, x.v.address, x.next));
-          const bh = await R.sol().blockhash();
-          const t = QV.signAll(S.compileMessage(W.sol, ixs, bh), { [W.sol]: W.solPriv });
-          await simulateOrThrow(t.tx); await R.sol().send(t.tx); await confirmSol(t.signature);
-          addLog({ kind: 'vault sweep', chain: 'sol', amount: sol9(stray), sym: 'SOL', id: t.signature });
-          QVS = null; go('qvault');
-        } catch (e) { setDoor('alert', 'FAILED'); toast(e.message.slice(0, 60)); }
+          const t = await qvSendMain({ kind: 'cancel', slot });
+          await setDoor('lock', 'CANCELLED');
+          addLog({ kind: 'vault cancel', chain: 'sol', amount: '#' + slot, sym: 'REQUEST', id: t.signature });
+          toast('request cancelled'); QVS = null; await sleep(600); go('qvault');
+        } catch (e) { setDoor('alert', 'FAILED'); toast(e.message.slice(0, 70)); QVS = null; }
       },
-      finish() { go('qvOut', { resend: prior }); },
+      async release(b) {
+        const x = p.pending.find((y) => y.slot === +b.dataset.slot), a = qvAsset(st, x);
+        setDoor('spin', 'RELEASING');
+        try {
+          const rpc = R.sol();
+          const t = QV.executeTx({ payer: W.sol, payerPriv: W.solPriv, program: st.prog, vault: st.address, dest: x.dest, slot: x.slot, token: x.token ? a.token : null, blockhash: await rpc.blockhash() });
+          await simulateOrThrow(t.tx); await rpc.send(t.tx);
+          const opened = setDoor('unlock', 'OPENING');
+          await confirmSol(t.signature); await opened;
+          setDoor(null, 'PAYING OUT'); await playStack($('#vd'), 'out');
+          await setDoor('lock', 'SEALED');
+          addLog({ kind: 'vault release', chain: 'sol', amount: fmtA(a, x.amount), sym: a.sym, to: x.dest, id: t.signature });
+          QVS = null; B.at = null; await sleep(600); go('qvault');
+        } catch (e) { setDoor('alert', 'FAILED'); toast(e.message.slice(0, 70)); }
+      },
     });
   },
 
-  async qvIn() {
-    const st = QVS, prog = qvProgram();
-    if (!st || !prog) return go('qvault');
-    const bal = assetById('sol')?.balance ?? await R.sol().balance(W.sol);
-    const opening = !st.scan.current;
-    const openCost = opening ? st.rent + 5000n : 5000n;
-    const max = bal > QV.FEE_RESERVE + openCost ? bal - QV.FEE_RESERVE - openCost : 0n;
+  // ---- create: settings, recovery code, one transaction ----
+  qvNew(a = {}) {
+    const step = a.step || 'set';
+    const stables = Object.entries(KNOWN_SPL[net()]).filter(([, k]) => ['usd-coin', 'tether'].includes(k.cg));
+    const opts = isMain() ? [0, 100, 1000, 10000] : [0, 1, 10, 100];
+    const o = (QVN ||= { instant: isMain() ? 1000 : 10, delay: QV.DAY, recovery: true, code: '' });
+    if (step === 'set') {
+      return render(`<div class="scr">
+        ${top('qvault', 'NEW VAULT · ' + N().label, 0)}
+        <div style="margin-top:4px">${door('empty', 'NEW VAULT', 200)}</div>
+        <label class="f">INSTANT PER DAY <span class="mut" style="float:right">${isMain() ? 'per asset · usd' : 'per asset · test units'}</span></label>
+        <div class="seg">${opts.map((v) => `<button type="button" data-act="instant" data-v="${v}" class="${o.instant === v ? 'on' : ''}">${v === 0 ? 'none' : isMain() ? '$' + (v >= 1000 ? v / 1000 + 'k' : v) : v}</button>`).join('')}</div>
+        <label class="f">BIGGER AMOUNTS WAIT</label>
+        <div class="seg">${[QV.DAY, 3 * QV.DAY, 7 * QV.DAY].map((v) => `<button type="button" data-act="delay" data-v="${v}" class="${o.delay === v ? 'on' : ''}">${v / 3600}h</button>`).join('')}</div>
+        <button type="button" class="li btnrow" data-act="rec" style="margin-top:10px"><span style="flex:1">recovery code <span class="xs mut">12 words, kept off this device</span></span><span class="${o.recovery ? 'red' : 'mut'}">[${o.recovery ? 'x' : ' '}]</span></button>
+        <p class="xs mut" style="margin:8px 0 0">${o.instant ? `up to ${isMain() ? usd(o.instant) : o.instant + ' SOL / ' + o.instant + ' USDC'} a day leaves at once` : 'everything waits'}; the rest waits ${o.delay / 3600}h and can be cancelled. these can't be changed later.</p>
+        ${err()}
+        <div class="grow"></div>
+        <button type="button" class="btn hot" data-act="next">[ NEXT ]</button>
+      </div>`, {
+        instant(b) { o.instant = +b.dataset.v; go('qvNew'); },
+        delay(b) { o.delay = +b.dataset.v; go('qvNew'); },
+        rec() { o.recovery = !o.recovery; go('qvNew'); },
+        next() {
+          if (isMain() && o.instant && B.px?.solana == null) return setErr("can't price SOL right now · retry");
+          if (o.recovery) { o.code ||= C.newRecoveryCode(); o.ask = 1 + Math.floor(Math.random() * 12); return go('qvNew', { step: 'code' }); }
+          go('qvNew', { step: 'make' });
+        },
+      });
+    }
+    if (step === 'code') {
+      return render(`<form class="scr" data-form="qvCode" autocomplete="off">
+        ${top('qvNew', 'RECOVERY CODE', 0)}
+        <p class="xs" style="margin:10px 0 0">if your phrase is ever stolen, this code cancels the thief's withdrawals and moves the vault to a new wallet. void never stores it.</p>
+        <div class="words" style="margin-top:12px">${o.code.split(' ').map((w, i) => `<span><i>${i + 1}</i>${esc(w)}</span>`).join('')}</div>
+        <p class="xs" style="margin:12px 0 0">we recommend you write this down physically. keep it apart from your phrase.</p>
+        <label class="f" for="w">WORD #${o.ask}</label>
+        <input class="in" id="w" spellcheck="false" autocapitalize="off">
+        ${err()}
+        <div class="grow"></div>
+        <button type="submit" class="btn hot" style="margin-top:12px">[ I WROTE IT DOWN ]</button>
+      </form>`, {
+        submit() {
+          if ($('#w').value.trim().toLowerCase() !== o.code.split(' ')[o.ask - 1]) return setErr('that word doesn\'t match');
+          go('qvNew', { step: 'make' });
+        },
+      });
+    }
+    // step 'make'
+    const limits = [];
+    if (o.instant) {
+      const solDaily = isMain() ? BigInt(Math.floor((o.instant / B.px.solana) * 1e9)) : BigInt(o.instant) * 1_000_000_000n;
+      limits.push({ mint: QV.SOL_MINT, daily: solDaily });
+      for (const [m, k] of stables.slice(0, 3)) limits.push({ mint: m, daily: BigInt(o.instant) * 10n ** BigInt(k.decimals) });
+    }
+    render(`<div class="scr">
+      ${top(o.recovery ? 'qvNew' : 'qvNew', 'NEW VAULT · ' + N().label, 0)}
+      <div style="margin-top:4px">${door('empty', 'READY', 240)}</div>
+      <div class="list" style="margin-top:8px">
+        <div class="li"><span class="k">instant</span><span class="v" style="flex:1;text-align:right">${limits.length ? limits.map((l) => l.mint === QV.SOL_MINT ? sol9(l.daily, 3) + ' SOL' : C.formatUnits(l.daily, 6, 0) + ' ' + KNOWN_SPL[net()][l.mint].sym).join(' · ') + ' /day' : 'none'}</span></div>
+        <div class="li"><span class="k">time lock</span><span class="v" style="flex:1;text-align:right">${o.delay / 3600}h · cancel anytime</span></div>
+        <div class="li"><span class="k">recovery</span><span class="v ${o.recovery ? '' : 'red'}" style="flex:1;text-align:right">${o.recovery ? 'code written down' : 'none'}</span></div>
+        <div class="li"><span class="k">cost</span><span class="v" style="flex:1;text-align:right">~0.0052 SOL rent, kept by the vault</span></div>
+      </div>
+      ${err()}
+      <div class="grow"></div>
+      ${holdBtn('make', 'HOLD TO BUILD')}
+    </div>`, {
+      tapDoor,
+      async make() {
+        setErr(''); setDoor('spin', 'FORGING KEYS');
+        try {
+          const rpc = R.sol(), rvk = o.recovery ? QV.recoveryKey(QV.recoveryMaster(C.seedOf(o.code)), 0).vk : null;
+          const t = QV.createTx({ payer: W.sol, payerPriv: W.solPriv, program: qvProgram(), master: qvMaster(), rvk, delay: o.delay, limits, blockhash: await rpc.blockhash() });
+          await simulateOrThrow(t.tx); await rpc.send(t.tx);
+          const opened = setDoor('unlock', 'BUILDING');
+          await confirmSol(t.signature); await opened;
+          await setQvAddr(t.address);
+          await setDoor('lock', 'SEALED');
+          addLog({ kind: 'vault create', chain: 'sol', amount: '', sym: 'VAULT', id: t.signature });
+          QVN = null; QVS = null; toast('vault built'); await sleep(600); go('qvIn');
+        } catch (e) { setDoor('alert', 'FAILED'); setErr(e.message.slice(0, 120)); }
+      },
+    });
+  },
+
+  // ---- deposit (also the auto-seal target) ----
+  async qvIn(a = {}) {
+    const st = QVS?.address && QVS.net === net() ? QVS : await qvScan(true).catch(() => null);
+    if (!st?.mine) return go('qvault');
+    const list = B.assets.filter((x) => x.chain === 'sol' && (x.id === 'sol' || x.balance > 0n));
+    const asset = list.find((x) => x.id === (a.id || 'sol')) || list[0];
+    const room = (x) => (x.id === 'sol' ? (x.balance > QV.FEE_RESERVE + 10000n ? x.balance - QV.FEE_RESERVE - 10000n : 0n) : x.balance || 0n);
+    const max = room(asset);
     render(`<form class="scr" data-form="qvIn" autocomplete="off">
       ${top('qvault', 'DEPOSIT · ' + N().label, 0)}
-      <div style="margin-top:4px">${door(opening ? 'empty' : 'sealed', opening ? 'NEW VAULT' : 'VAULT #' + st.scan.current.v.n, 220)}</div>
-      <label class="f" for="amt">AMOUNT · SOL <span class="mut" style="float:right">free ${sol9(max)} <button type="button" class="lnk" data-act="max">[ max ]</button></span></label>
-      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" autofocus>
-      <p class="xs mut" style="margin:8px 0 0">${opening ? `opening vault #${st.scan.firstUnused.v.n} costs ${sol9(st.rent)} SOL rent, kept by the vault. ` : ''}0.01 SOL stays outside to pay fees.</p>
+      <div style="margin-top:4px">${door('sealed', a.seal ? 'AUTO-SEAL' : 'VAULT', 220)}</div>
+      <div class="tabs" style="margin-top:8px;justify-content:center">${list.map((x) => `<button type="button" data-act="pick" data-id="${esc(x.id)}" class="${x.id === asset.id ? 'on' : ''}">${esc(x.sym)}</button>`).join('')}</div>
+      <label class="f" for="amt">AMOUNT · ${esc(asset.sym)} <span class="mut" style="float:right">free ${fmtA(asset, max)} <button type="button" class="lnk" data-act="max">[ max ]</button></span></label>
+      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${a.amount ? fmtA(asset, BigInt(a.amount), asset.decimals) : ''}" autofocus>
+      ${quickHtml(asset)}
+      <p class="xs mut" style="margin:8px 0 0">${asset.id === 'sol' ? '0.01 SOL stays outside to pay fees.' : 'tokens go to a token account the vault owns.'}${a.seal ? ' auto-seal: keeps ' + esc(sealTxt()) + ' outside.' : ''}</p>
       ${err()}
       <div class="grow"></div>
       ${holdBtn('seal', 'HOLD TO SEAL')}
     </form>`, {
       tapDoor,
-      max() { $('#amt').value = sol9(max, 9); },
+      pick(b) { go('qvIn', { id: b.dataset.id }); },
+      max() { $('#amt').value = fmtA(asset, max, asset.decimals); },
+      quick(b) { $('#amt').value = fmtA(asset, quickUnits(asset, +b.dataset.v), asset.decimals); },
       async seal() {
         setErr('');
-        const amount = C.parseUnits($('#amt').value, 9);
+        const amount = C.parseUnits($('#amt').value, asset.decimals);
         if (!amount) return setErr('enter an amount');
         if (amount > max) return setErr('more than you have free');
         setDoor('spin', 'WORKING');
         try {
-          const rpc = R.sol(), bh = await rpc.blockhash();
-          let t;
-          if (opening) {
-            const v = st.scan.firstUnused.v, existing = st.scan.firstUnused.raw;
-            t = QV.openTx(W.sol, W.solPriv, prog, v, existing, st.rent, bh, amount);
-          } else {
-            t = QV.signAll(S.compileMessage(W.sol, [S.ix.transfer(W.sol, st.scan.current.v.address, amount)], bh), { [W.sol]: W.solPriv });
-          }
-          await simulateOrThrow(t.tx);
-          await rpc.send(t.tx);
+          const ixs = asset.id === 'sol' ? [S.ix.transfer(W.sol, st.address, amount)] : S.sendInstructions(W.sol, asset, st.address, amount);
+          const rpc = R.sol(), t = QV.signAll(S.compileMessage(W.sol, ixs, await rpc.blockhash()), { [W.sol]: W.solPriv });
+          await simulateOrThrow(t.tx); await rpc.send(t.tx);
           const opened = setDoor('unlock', 'OPENING');
-          await confirmSol(t.signature);
-          await opened;
+          await confirmSol(t.signature); await opened;
           setDoor(null, 'DEPOSITING'); await playStack($('#vd'), 'in');
           await setDoor('lock', 'SEALING');
           setDoor('sealed', 'SEALED');
-          addLog({ kind: 'vault deposit', chain: 'sol', amount: sol9(amount), sym: 'SOL', id: t.signature });
+          addLog({ kind: 'vault deposit', chain: 'sol', amount: fmtA(asset, amount), sym: asset.sym, id: t.signature });
           QVS = null; B.at = null;
           await sleep(700);
           go('qvault');
@@ -1777,80 +2028,128 @@ Object.assign(SCREENS, {
     });
   },
 
+  // ---- withdraw: instant within today's allowance, otherwise a time-locked request ----
   async qvOut(a = {}) {
-    const st = QVS, prog = qvProgram();
-    if (!st?.scan.current || !prog) return go('qvault');
-    const cur = st.scan.current, held = cur.lamports - st.rent, resend = a.resend || st.prior;
-    const nextEntry = st.scan.list.find((x) => x.v.n === cur.v.n + 1);
+    const st = QVS;
+    if (!st?.mine) return go('qvault');
+    const resend = a.resend || (st.prior?.kind === 'spend' ? st.prior : null);
+    const list = st.assets.filter((x) => x.balance > 0n);
+    if (!list.length) { toast('the vault is empty'); return go('qvault'); }
+    const asset = resend ? qvAsset(st, resend) : list.find((x) => x.id === a.id) || list[0];
+    if (!asset) { toast("can't match the signed send"); return go('qvault'); }
+    const now = nowS(), left = QV.instantLeft(st.p, asset.mint, now);
+    // a resend shows who it was really for: the wallet, not its token account
+    const resendTo = resend ? (asset.token ? (await R.sol().multi([resend.dest]).then(([x]) => (x ? base58.encode(x.data.slice(32, 64)) : resend.dest)).catch(() => resend.dest)) : resend.dest) : null;
     render(`<form class="scr" data-form="qvOut" autocomplete="off">
       ${top('qvault', 'WITHDRAW · ' + N().label, 0)}
-      <div style="margin-top:4px">${door('sealed', 'VAULT #' + cur.v.n, 220)}</div>
-      ${resend ? `<p class="xs red" style="margin:10px 0 0">! resending the signed send. it can't be changed.</p>` : ''}
+      <div style="margin-top:4px">${door('sealed', 'KEY #' + st.p.seq, 200)}</div>
+      ${resend ? '<p class="xs red" style="margin:8px 0 0">! resending what this key already signed. it can\'t be changed.</p>'
+        : `<div class="tabs" style="margin-top:8px;justify-content:center">${list.map((x) => `<button type="button" data-act="pick" data-id="${esc(x.id)}" class="${x.id === asset.id ? 'on' : ''}">${esc(x.sym)}</button>`).join('')}</div>`}
       <label class="f" for="to">TO</label>
-      <input class="in" id="to" value="${esc(resend ? resend.recipient : W.sol)}" ${resend ? 'readonly' : ''} spellcheck="false">
-      <label class="f" for="amt">AMOUNT · SOL <span class="mut" style="float:right">in vault ${sol9(held)} ${resend ? '' : '<button type="button" class="lnk" data-act="max">[ max ]</button>'}</span></label>
-      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${resend ? sol9(resend.amount, 9) : ''}" ${resend ? 'readonly' : 'autofocus'}>
-      <div id="steps" style="margin-top:10px">
-        <div class="step" data-s="1"><b>01</b>${nextEntry?.state === 'active' ? 'vault #' + (cur.v.n + 1) + ' ready' : 'open vault #' + (cur.v.n + 1) + ' for the change'}</div>
-        <div class="step" data-s="2"><b>02</b>sign once with vault #${cur.v.n}'s one-time key</div>
-        <div class="step" data-s="3"><b>03</b>pay out · change seals in vault #${cur.v.n + 1}</div>
-      </div>
+      <input class="in" id="to" value="${esc(resendTo || W.sol)}" ${resend ? 'readonly' : ''} spellcheck="false">
+      <label class="f" for="amt">AMOUNT · ${esc(asset.sym)} <span class="mut" style="float:right">in vault ${fmtA(asset, asset.balance)} ${resend ? '' : '<button type="button" class="lnk" data-act="max">[ max ]</button>'}</span></label>
+      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${resend ? fmtA(asset, BigInt(resend.amount), asset.decimals) : ''}" ${resend ? 'readonly' : 'autofocus'}>
+      ${resend ? '' : quickHtml(asset)}
+      <div class="list" style="margin-top:8px"><div class="li"><span class="k xs">today</span><span class="v xs" id="mode" style="flex:1;text-align:right">${fmtA(asset, left)} ${esc(asset.sym)} instant · more waits ${delayTxt(st.p.delay)}</span></div></div>
       ${err()}
       <div class="grow"></div>
-      ${holdBtn('open', resend ? 'HOLD TO RESEND' : isMain() ? 'HOLD TO OPEN · REAL' : 'HOLD TO OPEN')}
+      ${holdBtn('open', resend ? 'HOLD TO RESEND' : isMain() ? 'HOLD TO SIGN · REAL' : 'HOLD TO SIGN')}
     </form>`, {
       tapDoor,
-      max() { $('#amt').value = sol9(held, 9); },
+      pick(b) { go('qvOut', { id: b.dataset.id }); },
+      max() { $('#amt').value = fmtA(asset, asset.balance, asset.decimals); this.input(); },
+      quick(b) { $('#amt').value = fmtA(asset, quickUnits(asset, +b.dataset.v), asset.decimals); this.input(); },
+      input() {
+        const v = C.parseUnits($('#amt').value || '0', asset.decimals) || 0n;
+        $('#mode').innerHTML = v > left ? `<span class="red">waits ${delayTxt(st.p.delay)} · you can cancel it</span>` : `instant · ${fmtA(asset, left - v)} left today`;
+      },
       async open() {
         setErr('');
-        const to = $('#to').value.trim(), amount = C.parseUnits($('#amt').value, 9);
+        const to = $('#to').value.trim(), amount = C.parseUnits($('#amt').value, asset.decimals);
         if (!S.validSolAddress(to)) return setErr('not a solana address');
         if (!amount) return setErr('enter an amount');
-        if (amount > held) return setErr('more than the vault holds');
-        if (to === cur.v.address) return setErr("that's this vault");
-        const mark = (n, cls) => { const s = $(`.step[data-s="${n}"]`); if (s) s.className = 'step ' + cls; };
+        if (amount > asset.balance) return setErr('more than the vault holds');
+        if (to === st.address) return setErr("that's the vault");
+        const mode = resend ? resend.mode : amount > left ? 1 : 0;
+        if (mode === 1 && st.p.pending.length >= QV.MAX_PENDING && !resend) return setErr('three requests already waiting');
         const rpc = R.sol();
         try {
-          const [toAcct] = await rpc.multi([to]);
-          if (!toAcct && amount < 890880n) throw new Error('new address needs at least 0.00089 SOL');
-          if (isMain() && to !== W.sol) {
-            const px = B.px?.solana; const checks = [];
-            const blk = limitCheck(checks, px != null ? (Number(amount) / 1e9) * px : null, px == null);
+          if (isMain() && to !== W.sol && mode === 0) {
+            const blk = limitCheck([], usdOf(asset, amount), usdOf(asset, amount) == null);
             if (blk) throw new Error(blk);
           }
-          if (resend && (to !== resend.recipient || amount.toString() !== String(resend.amount))) throw new Error('only the signed send can go out');
-          const nextV = resend ? st.scan.list.find((x) => x.v.address === resend.next)?.v || QV.vaultAt(qvMaster(), cur.v.n + 1) : QV.vaultAt(qvMaster(), cur.v.n + 1);
-          if (resend && nextV.address !== resend.next) throw new Error('the signed change vault is not one of yours');
-          setDoor('spin', 'PREPARING'); mark(1, 'on');
-          const [na] = await rpc.multi([nextV.address]);
-          const np = QV.parseVault(na, prog);
-          if (np.state !== 'active') {
-            const t1 = QV.openTx(W.sol, W.solPriv, prog, nextV, na, st.rent, await rpc.blockhash());
-            await simulateOrThrow(t1.tx); await rpc.send(t1.tx); await confirmSol(t1.signature);
-            addLog({ kind: 'vault open', chain: 'sol', amount: sol9(st.rent), sym: 'SOL', id: t1.signature });
+          let dest = to;
+          if (asset.token) {
+            dest = S.ataOf(to, asset.mint, asset.token.program);
+            const [d] = await rpc.multi([dest]);
+            if (!d) { setDoor('spin', 'TOKEN ACCOUNT'); await sendPlain([S.ix.createAtaIdempotent(W.sol, dest, to, asset.mint, asset.token.program)]); }
+          } else {
+            const [d] = await rpc.multi([to]);
+            if (!d && amount < 890880n) throw new Error('new address needs at least 0.00089 SOL');
           }
-          mark(1, 'ok'); mark(2, 'on'); setDoor('spin', 'SIGNING');
-          const cuPrice = isMain() ? await rpc.priorityFee().catch(() => 0n) : 0n;
-          const t2 = QV.spendTx({ payer: W.sol, payerPriv: W.solPriv, program: prog, from: cur.v, next: nextV, recipient: to, amount, blockhash: await rpc.blockhash(), cuPrice });
-          await simulateOrThrow(t2.tx);
-          // from here on this key has one message, forever: remember it before it leaves
-          M().qvPending ||= {}; M().qvPending[prog] = { ...t2.intent, n: cur.v.n }; await saveMeta();
-          mark(2, 'ok'); mark(3, 'on');
-          const opened = setDoor('unlock', 'OPENING');
-          await rpc.send(t2.tx);
-          await confirmSol(t2.signature);
-          await opened;
-          setDoor(null, 'PAYING OUT'); await playStack($('#vd'), 'out');
-          mark(3, 'ok');
-          delete M().qvPending[prog]; await saveMeta();
-          addLog({ kind: 'vault withdraw', chain: 'sol', amount: sol9(amount), sym: 'SOL', to, id: t2.signature });
-          await setDoor('lock', 'VAULT #' + nextV.n);
-          setDoor('sealed', 'VAULT #' + nextV.n);
+          const m = { kind: 'spend', mode, dest, src: asset.token?.account || null, amount };
+          if (resend && !QV.sameMessage(resend, m)) throw new Error('only the signed send can go out');
+          setDoor('spin', 'SIGNING');
+          const t = await qvSendMain(m, asset.token);
+          if (mode === 1) {
+            await setDoor('lock', 'TIME-LOCKED');
+            addLog({ kind: 'vault request', chain: 'sol', amount: fmtA(asset, amount), sym: asset.sym, to, id: t.signature });
+            toast(`waits ${delayTxt(st.p.delay)} · cancel anytime`);
+          } else {
+            const opened = setDoor('unlock', 'OPENING'); await opened;
+            setDoor(null, 'PAYING OUT'); await playStack($('#vd'), 'out');
+            await setDoor('lock', 'SEALED');
+            addLog({ kind: 'vault withdraw', chain: 'sol', amount: fmtA(asset, amount), sym: asset.sym, to, id: t.signature });
+            toast('sent · key #' + (st.p.seq + 1n) + ' guards the rest');
+          }
           QVS = null; B.at = null;
-          toast('sent · change sealed in vault #' + nextV.n);
-          await sleep(900);
+          await sleep(800);
           go('qvault');
         } catch (e) { setDoor('alert', 'STOPPED'); setErr(e.message.slice(0, 140)); }
+      },
+    });
+    $('#amt')?.addEventListener('input', () => acts.input?.());
+  },
+
+  // ---- recovery code: cancel everything, or move the vault to this wallet ----
+  async qvRecover() {
+    render(`<form class="scr" data-form="qvRecover" autocomplete="off">
+      ${top('qvault', 'RECOVER VAULT', 0)}
+      <label class="f" for="va">VAULT ADDRESS</label>
+      <input class="in" id="va" value="${esc(QVS?.address || qvAddr())}" spellcheck="false" placeholder="from your old wallet's vault tab">
+      <label class="f" for="rc">RECOVERY CODE</label>
+      <textarea class="in" id="rc" rows="3" spellcheck="false" autocapitalize="off" placeholder="12 words"></textarea>
+      <p class="xs mut" style="margin:8px 0 0">cancel stops every waiting withdrawal. move also cancels them and hands the vault to this wallet's phrase, so the old one stops working.</p>
+      ${err()}
+      <div class="grow"></div>
+      <div class="row2" style="margin-top:12px"><button type="button" class="btn" data-act="go0">[ CANCEL ALL ]</button>${holdBtn('go1', 'MOVE HERE')}</div>
+    </form>`, {
+      go0() { return this.run(0); },
+      go1() { return this.run(1); },
+      async run(action) {
+        setErr('');
+        const va = $('#va').value.trim(), code = C.normalizePhrase ? C.normalizePhrase($('#rc').value) : $('#rc').value.trim().toLowerCase().split(/\s+/).join(' ');
+        if (!S.validSolAddress(va)) return setErr('not a solana address');
+        if (code.split(' ').length !== 12 || !C.validPhrase(code)) return setErr('the recovery code is 12 words');
+        try {
+          const rpc = R.sol(), prog = qvProgram();
+          const [acct] = await rpc.multi([va]);
+          const p = QV.parseVault(acct, prog);
+          if (p.state !== 'active') throw new Error('no vault at that address on ' + N().label.toLowerCase());
+          if (!p.hasRecovery) throw new Error('this vault was made without a recovery code');
+          const rmaster = QV.recoveryMaster(C.seedOf(code));
+          if (!QV.recoveryControls(p, rmaster)) throw new Error("that code doesn't match this vault");
+          // the recovery key signs once too: a retry must be the same action
+          const rp = M().qvRecPending?.[va];
+          if (rp && rp.rseq === String(p.rseq) && rp.action !== action) throw new Error('finish the earlier ' + (rp.action ? 'move' : 'cancel') + ' first');
+          M().qvRecPending ||= {}; M().qvRecPending[va] = { rseq: String(p.rseq), action }; await saveMeta();
+          const t = QV.recoverTx({ payer: W.sol, payerPriv: W.solPriv, program: prog, vault: va, rmaster, rseq: p.rseq, action, newMaster: qvMaster(), seq: p.seq, blockhash: await rpc.blockhash() });
+          await rpc.send(t.tx); await confirmSol(t.signature);
+          delete M().qvRecPending[va];
+          if (action === 1) await setQvAddr(va); else await saveMeta();
+          addLog({ kind: action ? 'vault moved' : 'vault cancel all', chain: 'sol', amount: '', sym: 'VAULT', id: t.signature });
+          QVS = null; toast(action ? 'vault moved to this wallet' : 'every request cancelled'); go('qvault');
+        } catch (e) { setErr(e.message.slice(0, 140)); }
       },
     });
   },
@@ -1861,11 +2160,9 @@ Object.assign(SCREENS, {
       ${top('settings', 'VAULT PROGRAM')}
       <label class="f" for="pid">PROGRAM ADDRESS · ${N().label}</label>
       <input class="in" id="pid" value="${esc(cur)}" placeholder="paste after deploying" spellcheck="false">
-      <p class="xs mut" style="margin:10px 0 0">the vault is a small solana program (program/ in the source). deploy it once per network:</p>
-      <pre class="msg" style="margin-top:6px">cd program
-cargo build-sbf
-solana program deploy \\
-  target/deploy/void_vault.so \\
+      <p class="xs mut" style="margin:10px 0 0">the vault is a small solana program (void-vault-program). deploy it once per network:</p>
+      <pre class="msg" style="margin-top:6px">solana program deploy \\
+  dist/void_vault.so \\
   --url ${isMain() ? 'mainnet-beta' : 'devnet'}</pre>
       <p class="xs ${isMain() ? 'red' : 'mut'}" style="margin:8px 0 0">${isMain() ? '! unaudited. whoever holds the upgrade key can change the program. make it final (--final) only after an audit.' : 'devnet first. the deploy prints the address.'}</p>
       ${err()}
@@ -1886,7 +2183,35 @@ solana program deploy \\
       },
     });
   },
+
+  // ---- auto-seal: keep a set amount outside, seal the rest ----
+  sealcfg() {
+    const opts = isMain() ? ['', '50', '200', '1000'] : ['', '0.5', '2', '10'];
+    const cur = settings.autoSeal[net()] || '';
+    render(`<div class="scr">
+      ${top('settings', 'AUTO-SEAL')}
+      <p class="xs" style="margin:10px 0 0">keep a little outside for spending. when your SOL goes over it, home shows a one-tap button to seal the rest into the vault.</p>
+      <label class="f">KEEP OUTSIDE · ${isMain() ? 'USD of SOL' : 'SOL'}</label>
+      <div class="seg">${opts.map((v) => `<button type="button" data-act="pick" data-v="${v}" class="${cur === v ? 'on' : ''}">${v === '' ? 'off' : isMain() ? '$' + v : v}</button>`).join('')}</div>
+      <p class="xs mut" style="margin:10px 0 0">nothing moves without you holding the button.</p>
+      <div class="grow"></div>
+    </div>`, {
+      async pick(b) { settings.autoSeal[net()] = b.dataset.v; await local.set('settings', settings); toast(b.dataset.v ? 'auto-seal on' : 'auto-seal off'); go('sealcfg'); },
+    });
+  },
 });
+let QVN = null; // the vault being made
+const recvTabs = (c) => `<div class="tabs" style="margin-top:10px;justify-content:center">${['sol', 'eth', 'btc', 'vault'].map((k) => `<button type="button" data-go="receive" data-arg="${k}" class="${c === k ? 'on' : ''}">${k === 'vault' ? 'VAULT' : FEE_SYM[k]}</button>`).join('')}</div>`;
+const sealTxt = () => { const v = settings.autoSeal?.[net()]; return v ? (isMain() ? '$' + v : v + ' SOL') : ''; };
+// SOL above the keep-outside amount, in lamports, or 0n
+function sealExcess() {
+  const v = settings.autoSeal?.[net()], sol = assetById('sol');
+  if (!v || !qvAddr() || sol?.balance == null) return 0n;
+  let keep;
+  if (isMain()) { if (!B.px?.solana) return 0n; keep = BigInt(Math.floor((+v / B.px.solana) * 1e9)); } else keep = C.parseUnits(v, 9);
+  const free = sol.balance - QV.FEE_RESERVE - 10000n - keep;
+  return free > 10_000_000n ? free : 0n; // ignore dust under 0.01 SOL
+}
 // ---------- events ----------
 document.addEventListener('click', (ev) => {
   touch();
@@ -1910,7 +2235,7 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
 // ---------- boot ----------
 (async function boot() {
   [vault, meta, settings] = await Promise.all([local.get('vault'), local.get('meta'), local.get('settings')]);
-  settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, slip: 50, jupKey: '', nftImages: false, nfts: { test: [], main: [] }, vaultProgram: { test: '', main: '' }, ...(settings || {}) };
+  settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, slip: 50, jupKey: '', nftImages: false, nfts: { test: [], main: [] }, vaultProgram: { test: '', main: '' }, autoSeal: { test: '', main: '' }, ...(settings || {}) };
   settings.vaultProgram ||= { test: '', main: '' };
   // v0.2 kept one set of testnet nodes
   if (!settings.rpc || settings.rpc.sol) settings.rpc = { test: { ...DEFAULT_RPC('test'), ...(settings.rpc?.sol ? { sol: settings.rpc.sol, eth: settings.rpc.eth } : {}) }, main: DEFAULT_RPC('main') };

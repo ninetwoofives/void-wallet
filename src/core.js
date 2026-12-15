@@ -44,6 +44,7 @@ export async function open(password, blob) {
 
 // ---------- recovery phrase ----------
 export const newMnemonic = () => bip39.generateMnemonic(wordlist, 256);
+export const newRecoveryCode = () => bip39.generateMnemonic(wordlist, 128); // 12 words, for the vault
 export const normalizePhrase = (s) => s.trim().toLowerCase().split(/\s+/).join(' ');
 export const validPhrase = (s) => bip39.validateMnemonic(normalizePhrase(s), wordlist);
 export const seedOf = (mnemonic) => bip39.mnemonicToSeedSync(normalizePhrase(mnemonic));

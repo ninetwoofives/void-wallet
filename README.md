@@ -1,4 +1,4 @@
-# Void Wallet (v0.5.0)
+# Void Wallet (v0.6.0)
 
 A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
 
@@ -38,16 +38,21 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Swaps (mainnet) | Solana: SOL ↔ Solana tokens via Jupiter. Ethereum: ETH ↔ ERC-20 via KyberSwap. Each swap transaction is checked before you sign: Jupiter swaps may only call Jupiter, token and system programs; KyberSwap swaps must go to its known router; approvals are for the exact amount, never unlimited. Same-chain only, no bridges |
 | NFTs | Solana NFTs listed by themselves (DAS if your node has it, else on-chain metadata). Ethereum ERC-721 added by contract and id. Pictures are off until you turn them on, because they load from each NFT's server. Programmable and compressed NFTs are shown but can't be sent yet |
 | Websites | Pages can find Void as a Solana wallet (Wallet Standard) and an Ethereum wallet (EIP-1193, announced via EIP-6963). Every connect and signature opens an approval window. Solana transactions are simulated and show your balance changes; Ethereum transactions are simulated and decoded. Known drainer patterns (assigning your account away, changing a token account's owner) are blocked; approvals, permits and "approve all NFTs" get red warnings; a sign-in message for a different site is blocked. Disconnect sites under SET → connected sites |
-| Quantum vault (SOL) | SOL held behind one-time hash-based keys ([program/](program/README.md)), not behind your Solana address's curve key. Each vault's key comes from your phrase. Withdrawing signs once with that vault's key, pays the recipient and seals the change in the next vault; the old vault is retired and anything sent to it later can be forwarded on. A signed send that didn't land can only be resent exactly as signed, even from another device. The vault door animates what's happening: sealed, signing (dial spins), opening (bolts pull, wheel turns, door swings) and sealing again |
+| Quantum vault | SOL and Solana tokens held behind one-time hash-based keys ([program/](program/README.md)), not behind your Solana address's curve key. One vault per wallet; every action signs once with key #n from your phrase and hands control to key #n+1. A signed action that didn't land can only be resent exactly as signed, even from another device. The door animates what's happening |
+| Time lock | Set when the vault is made, enforced by the program: a daily instant amount per asset (none, 1, 10 or 100 test units; $100, $1k or $10k on mainnet). Anything bigger becomes a request that waits 24h, 72h or 7 days and can be cancelled while it waits. Up to 3 requests at once |
+| Recovery code | Optional 12 words shown once when the vault is made and never stored. It can cancel every waiting request and move the vault to a new phrase, so a stolen phrase can be locked out before its withdrawals pay |
+| Auto-seal | SET → auto-seal: keep $50 / $200 / $1k of SOL outside (0.5 / 2 / 10 SOL on testnet). Home shows "seal it" when you're over; one hold moves the rest in |
+| Receive into the vault | RECV has a VAULT tab with the vault's address and QR code |
+| Trade | TRADE tab: top, trending and most-traded Solana tokens, search by name, ticker or address, price with 5m/1h/6h/24h moves, market cap, liquidity, volume, holders and plain safety notes (verified, fixed supply, can't be frozen, liquidity, holder concentration). BUY and SELL open a Jupiter swap. Data from Jupiter's token API; token icons aren't loaded so no third-party image host sees you |
 | Auto-lock | 5, 15 or 60 minutes. The unlocked key lives in `chrome.storage.session` and is gone when the browser closes |
 
 ## Limits
 - **Not audited.** Treat mainnet as a beta.
 - No chain accepts post-quantum signatures for normal accounts yet. The PQ keys and proof are ready for when one does.
 - A Solana address *is* its public key, so the shield can't hide it. Use the quantum vault for SOL you hold.
-- The vault program is unaudited and must be deployed once per network (devnet first). Whoever holds its upgrade key could replace it, so make it final only after an audit. Vault spends need the regular SOL account to pay a tiny fee, so 0.01 SOL stays outside. Tokens can't go in the vault yet, only SOL.
+- The vault program is unaudited and must be deployed once per network (devnet first). Whoever holds its upgrade key could replace it, so make it final only after an audit. Vault actions need the regular SOL account to pay a tiny fee, so 0.01 SOL stays outside. Token-2022 tokens with transfer fees or hooks can't pay out of the vault. Losing both the phrase and the recovery code loses the vault.
 - Ethereum moves leave a few cents of ETH behind on the old key, because gas has to be reserved at the worst-case price.
-- Prices come from CoinGecko. If there's no price, a mainnet send is blocked rather than sent unchecked.
+- SOL/ETH/BTC prices come from CoinGecko; Solana token prices in TRADE come from Jupiter. If there's no price, a mainnet send is blocked rather than sent unchecked.
 - Swaps use outside services (Jupiter, KyberSwap) to find routes; they see your address and the swap. Jupiter's keyless host is free but rate-limited; a free key from developers.jup.ag goes in SET → swap settings.
 - No cross-chain swaps on purpose: they need bridges, the most-hacked part of crypto (the swap screen explains this to users).
 - Not built yet: Bitcoin connections to websites, ERC-1155 NFTs, sending programmable or compressed Solana NFTs.
@@ -59,7 +64,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - SPL sends executed on the real Token and Token-2022 programs (LiteSVM)
   - Bitcoin signatures verified with libsecp256k1
   - the vault's one-time signer matches the solana-winternitz 0.3.0 crate byte for byte
-  - the compiled vault program (`program/dist/void_vault.so`) in LiteSVM: open, spend, forward, and forged, replayed and overdrawn spends refused
+  - the compiled vault program (`program/dist/void_vault.so`) in LiteSVM: create, instant SOL and token payouts, daily allowance reset, 24h requests, execute, cancel, recovery takeover, and forged, replayed, early and redirected actions refused
 - `npm run zip`: builds `dist/` and `void-wallet.zip`
 - `npm run e2e`: the full flow in Chromium on testnet and mainnet, including swaps, NFTs and a test website, against these nodes:
   - Solana sends go to LiteSVM and really execute.

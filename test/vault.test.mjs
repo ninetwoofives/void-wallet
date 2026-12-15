@@ -14,98 +14,174 @@ const SO = new URL('../program/dist/void_vault.so', import.meta.url).pathname;
 const skip = !existsSync(SO) && 'missing program/dist/void_vault.so';
 const PROG = base58.encode(new Uint8Array(32).fill(77));
 const SOL = 1_000_000_000n;
+const USDC = base58.encode(new Uint8Array(32).fill(66));
+const who = (b) => base58.encode(ed25519.getPublicKey(new Uint8Array(32).fill(b)));
 
-function setup() {
+function packMint(decimals) { const d = new Uint8Array(82); new DataView(d.buffer).setBigUint64(36, 10n ** 15n, true); d[44] = decimals; d[45] = 1; return d; }
+function packTok(mint, owner, amount) { const d = new Uint8Array(165), v = new DataView(d.buffer); d.set(base58.decode(mint), 0); d.set(base58.decode(owner), 32); v.setBigUint64(64, amount, true); d[108] = 1; return d; }
+
+function setup({ recovery = true, limits = [{ mint: QV.SOL_MINT, daily: SOL }, { mint: USDC, daily: 100_000_000n }], deposit = 5n * SOL } = {}) {
   const vm = new LiteSVM().withDefaultPrograms();
   vm.addProgramFromFile(PROG, SO);
   const payerPriv = new Uint8Array(32).fill(11), payer = S.solAddress(payerPriv);
-  vm.airdrop(payer, lamports(10n * SOL));
+  vm.airdrop(payer, lamports(20n * SOL));
+  vm.setAccount({ address: USDC, data: packMint(6), executable: false, lamports: lamports(10_000_000n), programAddress: S.PROGRAM.token, space: 82n });
   const master = QV.vaultMaster(new Uint8Array(64).fill(42));
-  const rent = BigInt(vm.minimumBalanceForRentExemption(BigInt(QV.VAULT_LEN)));
+  const rmaster = QV.recoveryMaster(new Uint8Array(64).fill(43));
   const acct = (a) => { const x = vm.getAccount(a); return x.exists ? { lamports: BigInt(x.lamports), owner: x.programAddress, data: Uint8Array.from(x.data) } : null; };
   const send = (t) => {
     const r = vm.sendTransaction(getTransactionDecoder().decode(t.tx));
-    if (typeof r.err === 'function') { const e = new Error('tx failed: ' + r.meta().logs().join(' | ')); e.logs = r.meta().logs(); throw e; }
     vm.expireBlockhash();
+    if (typeof r.err === 'function') { const e = new Error('tx failed: ' + String(r.err()?.constructor?.name) + ' ' + JSON.stringify(r.err(), (k, v) => typeof v === 'bigint' ? String(v) : v) + ' ' + r.meta().logs().join(' | ')); throw e; }
     return r;
   };
   const bh = () => vm.latestBlockhash();
-  return { vm, payer, payerPriv, master, rent, acct, send, bh };
+  const now = () => Number(vm.getClock().unixTimestamp);
+  const warp = (secs) => { const c = vm.getClock(); c.unixTimestamp += BigInt(secs); vm.setClock(c); };
+  const created = QV.createTx({ payer, payerPriv, program: PROG, master, rvk: recovery ? QV.recoveryKey(rmaster, 0).vk : null, limits, blockhash: bh(), deposit });
+  send(created);
+  const vault = created.address;
+  const read = () => QV.parseVault(acct(vault), PROG);
+  const base = { payer, payerPriv, program: PROG, vault, master };
+  const tok = QV.vaultToken(vault, USDC);
+  // put 500 USDC in the vault's token account, as a deposit would
+  vm.setAccount({ address: tok.account, data: packTok(USDC, vault, 500_000_000n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
+  const tokBal = (a) => new DataView(Uint8Array.from(vm.getAccount(a).data).buffer).getBigUint64(64, true);
+  const tokenAcct = (owner) => { const a = S.ataOf(owner, USDC); vm.setAccount({ address: a, data: packTok(USDC, owner, 0n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n }); return a; };
+  return { vm, send, bh, now, warp, acct, read, vault, base, master, rmaster, tok, tokBal, tokenAcct, payer, payerPriv };
 }
 
-test('open, deposit, spend to a recipient, change lands in the next vault', { skip }, () => {
-  const { payer, payerPriv, master, rent, acct, send, bh } = setup();
-  const v0 = QV.vaultAt(master, 0), v1 = QV.vaultAt(master, 1);
-  send(QV.openTx(payer, payerPriv, PROG, v0, null, rent, bh(), 3n * SOL));
-  let p = QV.parseVault(acct(v0.address), PROG);
-  assert.equal(p.state, 'active'); assert.equal(p.lamports, rent + 3n * SOL);
-  assert.deepEqual([...p.vk], [...v0.vk]);
-
-  send(QV.openTx(payer, payerPriv, PROG, v1, null, rent, bh()));
-  const bob = base58.encode(ed25519.getPublicKey(new Uint8Array(32).fill(5)));
-  const t = QV.spendTx({ payer, payerPriv, program: PROG, from: v0, next: v1, recipient: bob, amount: SOL, blockhash: bh(), cuPrice: 1000n });
-  const r = send(t);
-  console.log('# spend compute units', r.computeUnitsConsumed());
-  assert.equal(acct(bob).lamports, SOL);
-  const after0 = QV.parseVault(acct(v0.address), PROG), after1 = QV.parseVault(acct(v1.address), PROG);
-  assert.equal(after0.state, 'spent'); assert.equal(after0.lamports, rent); assert.equal(after0.next, v1.address);
-  assert.equal(after1.state, 'active'); assert.equal(after1.lamports, rent + 2n * SOL);
-  assert.equal(QV.findSpendIn(t.tx, PROG, v0.address).recipient, bob);
+test('create: address is bound to the first key and the settings', { skip }, () => {
+  const t = setup();
+  const p = t.read();
+  assert.equal(p.state, 'active'); assert.equal(p.seq, 0n); assert.equal(p.delay, 86400); assert.equal(p.hasRecovery, true);
+  assert.equal(p.limits.length, 2); assert.equal(p.limits[0].mint, QV.SOL_MINT); assert.equal(p.limits[1].daily, 100_000_000n);
+  assert.ok(QV.controls(p, t.master)); assert.ok(QV.recoveryControls(p, t.rmaster));
+  assert.ok(p.lamports >= 5n * SOL);
+  // front-running with looser settings lands at a different address
+  const loose = QV.vaultAddress(PROG, QV.mainKey(t.master, 0).vk, QV.settingsBytes({ delay: 0, limits: [] }));
+  assert.notEqual(loose.address, t.vault);
+  // and the program refuses a bump/address that does not match the settings
+  const bad = QV.vix.create(PROG, t.payer, t.vault, QV.mainKey(t.master, 0).vk, loose.bump, QV.settingsBytes({ delay: 0, limits: [] }));
+  assert.throws(() => t.send(QV.signAll(S.compileMessage(t.payer, [bad], t.bh()), { [t.payer]: t.payerPriv })), /failed/);
 });
 
-test('the one-time key cannot be redirected, reused or overdrawn', { skip }, () => {
-  const { payer, payerPriv, master, rent, acct, send, bh } = setup();
-  const v0 = QV.vaultAt(master, 0), v1 = QV.vaultAt(master, 1), v2 = QV.vaultAt(master, 2);
-  send(QV.openTx(payer, payerPriv, PROG, v0, null, rent, bh(), 2n * SOL));
-  send(QV.openTx(payer, payerPriv, PROG, v1, null, rent, bh()));
-  send(QV.openTx(payer, payerPriv, PROG, v2, null, rent, bh()));
-  const eve = base58.encode(ed25519.getPublicKey(new Uint8Array(32).fill(6)));
-  const bob = base58.encode(ed25519.getPublicKey(new Uint8Array(32).fill(5)));
-  const good = QV.spendTx({ payer, payerPriv, program: PROG, from: v0, next: v1, recipient: bob, amount: SOL, blockhash: bh() });
-  // same signature, recipient swapped to eve: must fail (custom error 1)
-  const sig = good.tx.slice(good.tx.length - 849);
-  const forged = QV.signAll(S.compileMessage(payer, [QV.vix.spend(PROG, v0.address, eve, v1.address, SOL, sig)], bh()), { [payer]: payerPriv });
-  assert.throws(() => send(forged), /custom program error: 0x1/);
-  // more than the vault holds
-  const big = QV.spendTx({ payer, payerPriv, program: PROG, from: v0, next: v1, recipient: bob, amount: 5n * SOL, blockhash: bh() });
-  assert.throws(() => send(big), /custom program error: 0x4/);
-  // next vault that is not open
-  const v9 = QV.vaultAt(master, 9);
-  assert.throws(() => send(QV.spendTx({ payer, payerPriv, program: PROG, from: v0, next: v9, recipient: bob, amount: SOL, blockhash: bh() })), /failed/);
-  send(good);
-  // replaying the spend: vault is spent (custom error 2)
-  const again = QV.signAll(S.compileMessage(payer, [QV.vix.spend(PROG, v0.address, bob, v1.address, SOL, sig)], bh()), { [payer]: payerPriv });
-  assert.throws(() => send(again), /custom program error: 0x2/);
-  assert.equal(QV.parseVault(acct(v2.address), PROG).lamports, rent);
+test('instant SOL within the daily amount, key rotates, over-limit refused', { skip }, () => {
+  const t = setup();
+  const bob = who(5);
+  const r = t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: bob, amount: SOL / 2n, blockhash: t.bh(), cuPrice: 1000n }));
+  console.log('# instant SOL compute units', r.computeUnitsConsumed());
+  assert.equal(t.acct(bob).lamports, SOL / 2n);
+  let p = t.read(); assert.equal(p.seq, 1n); assert.ok(QV.controls(p, t.master));
+  assert.equal(QV.instantLeft(p, QV.SOL_MINT, t.now()), SOL / 2n);
+  // 0.6 SOL more would pass today's 1 SOL
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 0, dest: bob, amount: (SOL * 6n) / 10n, blockhash: t.bh() })), /custom program error: 0x7/);
+  // replaying key #0's signature fails: key has moved on
+  const old = QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: bob, amount: SOL / 2n, blockhash: t.bh() });
+  assert.throws(() => t.send(old), /custom program error: 0x1/);
+  // a day later the allowance is back
+  t.warp(86400);
+  t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 0, dest: bob, amount: SOL, blockhash: t.bh() }));
+  assert.equal(t.acct(bob).lamports, SOL + SOL / 2n);
 });
 
-test('stray deposits to a spent vault forward down the chain; pre-funded addresses still open', { skip }, () => {
-  const { vm, payer, payerPriv, master, rent, acct, send, bh } = setup();
-  const v0 = QV.vaultAt(master, 0), v1 = QV.vaultAt(master, 1);
-  // a griefer sends lamports to v0's address before it is opened
-  vm.airdrop(v0.address, lamports(1000n));
-  send(QV.openTx(payer, payerPriv, PROG, v0, acct(v0.address), rent, bh(), SOL));
-  assert.equal(QV.parseVault(acct(v0.address), PROG).state, 'active');
-  send(QV.openTx(payer, payerPriv, PROG, v1, null, rent, bh()));
-  send(QV.spendTx({ payer, payerPriv, program: PROG, from: v0, next: v1, recipient: payer, amount: 1000n, blockhash: bh() }));
-  vm.airdrop(v0.address, lamports(SOL / 2n));
-  const before = acct(v1.address).lamports;
-  const scan = { stray: [{ v: v0, next: v1.address }] };
-  send(QV.signAll(S.compileMessage(payer, scan.stray.map((x) => QV.vix.forward(PROG, x.v.address, x.next)), bh()), { [payer]: payerPriv }));
-  assert.equal(acct(v1.address).lamports, before + SOL / 2n);
-  assert.equal(acct(v0.address).lamports, rent);
-  // forwarding to anything but the recorded next fails
-  const eveV = QV.vaultAt(master, 7);
-  send(QV.openTx(payer, payerPriv, PROG, eveV, null, rent, bh()));
-  vm.airdrop(v0.address, lamports(SOL));
-  assert.throws(() => send(QV.signAll(S.compileMessage(payer, [QV.vix.forward(PROG, v0.address, eveV.address)], bh()), { [payer]: payerPriv })), /custom program error: 0x6/);
+test('signature binds the destination and amount', { skip }, () => {
+  const t = setup();
+  const good = QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: who(5), amount: SOL / 4n, blockhash: t.bh() });
+  const d = QV.programIxs(good.tx, PROG).ixs[0].data;
+  const x = QV.decodeMain({ keys: [t.vault, who(5)], data: d });
+  const forged = QV.vix.spend(PROG, t.vault, who(6), 0, SOL / 4n, x.next, x.sig, null);
+  assert.throws(() => t.send(QV.signAll(S.compileMessage(t.payer, [forged], t.bh()), { [t.payer]: t.payerPriv })), /custom program error: 0x1/);
+  const more = QV.vix.spend(PROG, t.vault, who(5), 0, SOL / 2n, x.next, x.sig, null);
+  assert.throws(() => t.send(QV.signAll(S.compileMessage(t.payer, [more], t.bh()), { [t.payer]: t.payerPriv })), /custom program error: 0x1/);
+  // the failed tries never moved the key, and the wallet can find the message key #0 signed
+  assert.equal(t.read().seq, 0n);
+  assert.deepEqual(QV.findPriorIn(good.tx, PROG, t.vault, QV.mainKey(t.master, 0).vk, 0n), x.m);
+  // resending the same message gives the very same one-time signature
+  const again = QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: who(5), amount: SOL / 4n, blockhash: t.bh() });
+  assert.deepEqual(QV.decodeMain({ keys: [t.vault, who(5)], data: QV.programIxs(again.tx, PROG).ixs[0].data }).sig, x.sig);
+  assert.ok(QV.sameMessage(x.m, again.intent));
+  t.send(again);
 });
 
-test('init needs the vault account to sign; a vault cannot be re-initialised', { skip }, () => {
-  const { payer, payerPriv, master, rent, send, bh } = setup();
-  const v0 = QV.vaultAt(master, 0);
-  send(QV.openTx(payer, payerPriv, PROG, v0, null, rent, bh()));
-  const other = QV.vaultAt(master, 3);
-  const re = QV.signAll(S.compileMessage(payer, [QV.vix.init(PROG, v0.address, other.vk)], bh()), { [payer]: payerPriv, [v0.address]: v0.accountSeed });
-  assert.throws(() => send(re), /already|failed/);
+test('big withdrawals wait 24h and can be cancelled', { skip }, () => {
+  const t = setup();
+  const bob = who(5);
+  t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 1, dest: bob, amount: 3n * SOL, blockhash: t.bh() }));
+  let p = t.read();
+  assert.equal(p.pending.length, 1); assert.equal(p.pending[0].amount, 3n * SOL); assert.equal(p.pending[0].dest, bob);
+  assert.ok(p.pending[0].ready >= t.now() + 86400 - 1);
+  // too early, by anyone
+  const exec = () => QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: bob, slot: 0, blockhash: t.bh() });
+  assert.throws(() => t.send(exec()), /custom program error: 0x9/);
+  // wrong destination
+  assert.throws(() => t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: who(6), slot: 0, blockhash: t.bh() })), /custom program error: 0xa/);
+  t.warp(86400);
+  t.send(exec());
+  assert.equal(t.acct(bob).lamports, 3n * SOL);
+  assert.equal(t.read().pending.length, 0);
+  // a second request, cancelled by the owner
+  t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 1, dest: bob, amount: SOL, blockhash: t.bh() }));
+  t.send(QV.cancelTx({ ...t.base, seq: 2n, slot: 0, blockhash: t.bh() }));
+  p = t.read(); assert.equal(p.pending.length, 0); assert.equal(p.seq, 3n);
+  t.warp(86400);
+  assert.throws(() => t.send(exec()), /custom program error: 0xd/);
+  // only three requests can wait at once
+  for (let i = 0; i < 3; i++) t.send(QV.spendTx({ ...t.base, seq: 3n + BigInt(i), mode: 1, dest: bob, amount: 1000n + BigInt(i), blockhash: t.bh() }));
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 6n, mode: 1, dest: bob, amount: 1000n, blockhash: t.bh() })), /custom program error: 0x8/);
+});
+
+test('tokens: instant within limit, request above it, other mints only by request', { skip }, () => {
+  const t = setup();
+  const bob = who(5), bobUsdc = t.tokenAcct(bob);
+  const r = t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: bobUsdc, amount: 60_000_000n, token: t.tok, blockhash: t.bh() }));
+  console.log('# instant token compute units', r.computeUnitsConsumed(), 'tx bytes', QV.spendTx({ ...t.base, seq: 1n, mode: 0, dest: bobUsdc, amount: 1n, token: t.tok, blockhash: t.bh() }).tx.length);
+  assert.equal(t.tokBal(bobUsdc), 60_000_000n); assert.equal(t.tokBal(t.tok.account), 440_000_000n);
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 0, dest: bobUsdc, amount: 50_000_000n, token: t.tok, blockhash: t.bh() })), /custom program error: 0x7/);
+  t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 1, dest: bobUsdc, amount: 300_000_000n, token: t.tok, blockhash: t.bh() }));
+  const p = t.read(); assert.equal(p.pending[0].token, true); assert.equal(p.pending[0].src, t.tok.account);
+  t.warp(86401);
+  t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: bobUsdc, slot: 0, token: t.tok, blockhash: t.bh() }));
+  assert.equal(t.tokBal(bobUsdc), 360_000_000n);
+  // a token account that is not the vault's is refused
+  const fake = { account: bobUsdc, program: S.PROGRAM.token, mint: USDC };
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 2n, mode: 0, dest: who(7), amount: 1n, token: fake, blockhash: t.bh() })), /custom program error: 0xc/);
+});
+
+test('recovery code cancels a thief and hands the vault to a new phrase', { skip }, () => {
+  const t = setup();
+  // a thief with the phrase files a request to themselves and takes the key
+  const thief = who(9);
+  t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 1, dest: thief, amount: 4n * SOL, blockhash: t.bh() }));
+  assert.equal(t.read().pending.length, 1);
+  const newMaster = QV.vaultMaster(new Uint8Array(64).fill(99));
+  const p = t.read();
+  t.send(QV.recoverTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, rmaster: t.rmaster, rseq: p.rseq, action: 1, newMaster, seq: p.seq, blockhash: t.bh() }));
+  const q = t.read();
+  assert.equal(q.pending.length, 0); assert.equal(q.rseq, 1n);
+  assert.ok(!QV.controls(q, t.master)); assert.ok(QV.controls(q, newMaster)); assert.ok(QV.recoveryControls(q, t.rmaster));
+  t.warp(2 * 86400);
+  assert.throws(() => t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: thief, slot: 0, blockhash: t.bh() })), /custom program error: 0xd/);
+  // the old phrase is now useless, the new one works
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: q.seq, mode: 0, dest: thief, amount: 1000n, blockhash: t.bh() })), /custom program error: 0x1/);
+  t.send(QV.spendTx({ ...t.base, master: newMaster, seq: q.seq, mode: 0, dest: who(5), amount: SOL / 10n, blockhash: t.bh() }));
+  // a vault made without a recovery code refuses recovery
+  const u = setup({ recovery: false });
+  assert.throws(() => u.send(QV.recoverTx({ payer: u.payer, payerPriv: u.payerPriv, program: PROG, vault: u.vault, rmaster: u.rmaster, rseq: 0n, action: 0, blockhash: u.bh() })), /custom program error: 0xb/);
+});
+
+test('vault keeps its rent; a pre-funded address can still be created', { skip }, () => {
+  const t = setup({ deposit: SOL });
+  const all = t.read().lamports;
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 1, dest: who(5), amount: all, blockhash: t.bh() })).length || (t.warp(86401), t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: who(5), slot: 0, blockhash: t.bh() }))), /custom program error: 0x4/);
+  // someone sends SOL to a vault address before it exists
+  const vm = new LiteSVM().withDefaultPrograms(); vm.addProgramFromFile(PROG, SO);
+  const payerPriv = new Uint8Array(32).fill(12), payer = S.solAddress(payerPriv); vm.airdrop(payer, lamports(5n * SOL));
+  const master = QV.vaultMaster(new Uint8Array(64).fill(1));
+  const pre = QV.createTx({ payer, payerPriv, program: PROG, master, blockhash: vm.latestBlockhash() });
+  vm.airdrop(pre.address, lamports(1000n));
+  const r = vm.sendTransaction(getTransactionDecoder().decode(QV.createTx({ payer, payerPriv, program: PROG, master, blockhash: vm.latestBlockhash() }).tx));
+  assert.equal(typeof r.err, 'undefined', typeof r.err === 'function' ? r.meta().logs().join(' | ') : '');
+  const x = vm.getAccount(pre.address);
+  assert.equal(QV.parseVault({ lamports: BigInt(x.lamports), owner: x.programAddress, data: Uint8Array.from(x.data) }, PROG).state, 'active');
 });

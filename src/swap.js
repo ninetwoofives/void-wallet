@@ -60,3 +60,37 @@ export function kyber(fetchFn = (...a) => fetch(...a)) {
     },
   };
 }
+
+// ---------- market data: Jupiter's token list (Solana mainnet) ----------
+// Prices, 24h change and safety facts for any Solana token. No key, no
+// account. Token icons are not loaded: they come from a third-party host.
+const TOK_BASE = 'https://lite-api.jup.ag/tokens/v2';
+export function slimToken(t) {
+  const a = t.audit || {};
+  return {
+    mint: t.id, sym: t.symbol || '?', name: t.name || '', decimals: t.decimals, program: t.tokenProgram,
+    price: t.usdPrice ?? null, ch: { m5: t.stats5m?.priceChange ?? null, h1: t.stats1h?.priceChange ?? null, h6: t.stats6h?.priceChange ?? null, h24: t.stats24h?.priceChange ?? null },
+    vol24: (t.stats24h?.buyVolume || 0) + (t.stats24h?.sellVolume || 0), mcap: t.mcap ?? null, liq: t.liquidity ?? null, holders: t.holderCount ?? null,
+    verified: !!t.isVerified, organic: t.organicScoreLabel || '', mintOff: a.mintAuthorityDisabled, freezeOff: a.freezeAuthorityDisabled, top: a.topHoldersPercentage ?? null,
+    created: t.createdAt || t.firstPool?.createdAt || null,
+  };
+}
+export function jupTokens(fetchFn = (...a) => fetch(...a)) {
+  const get = async (path) => { const r = await fetchFn(TOK_BASE + path); if (!r.ok) throw new Error('market ' + r.status); return (await r.json()).map(slimToken); };
+  return {
+    search: (q) => get('/search?query=' + encodeURIComponent(q.trim().slice(0, 64))),
+    top: (kind = 'toporganicscore', limit = 25) => get(`/${kind}/24h?limit=${limit}`),
+  };
+}
+/** Plain-words safety notes for a token: [ok, text]. */
+export function tokenFlags(t) {
+  const f = [];
+  f.push(t.verified ? [true, 'verified by jupiter'] : [false, 'not verified · could be a copy']);
+  if (t.mintOff === false) f.push([false, 'creator can still mint more']);
+  else if (t.mintOff) f.push([true, 'supply is fixed']);
+  if (t.freezeOff === false) f.push([false, 'creator can freeze your tokens']);
+  else if (t.freezeOff) f.push([true, "can't be frozen"]);
+  if (t.liq != null) f.push(t.liq >= 250_000 ? [true, 'deep liquidity'] : [false, `thin liquidity · $${Math.round(t.liq).toLocaleString('en-US')}`]);
+  if (t.top != null && t.top > 50) f.push([false, `top holders own ${t.top.toFixed(0)}%`]);
+  return f;
+}
