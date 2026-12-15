@@ -4,97 +4,76 @@
 // layers so the door can swing on its hinge and the bars can slide out of the
 // clamps. Every motion is a real state (see .vd rules in popup.css).
 const CX = 230, CY = 150, R = 112;            // door centre and radius (viewBox 400×300)
-const rv = (x, y, r = 3.2) => `<use href="#vdRv" x="${x}" y="${y}" transform="scale(${r / 3.2})" transform-origin="${x} ${y}"/>`;
-const rivetRow = (x0, y0, dx, dy, n, r) => Array.from({ length: n }, (_, i) => rv(x0 + dx * i, y0 + dy * i, r)).join('');
+// Void's palette: black, line greys, off-white, one red. Flat, no metal.
+const C = { bg: '#000', face: '#070707', panel: '#0c0c0c', line: '#1e1e1e', dim: '#3a3a3a', mut: '#8c8c8c', txt: '#e6e6e6', red: '#ff3344' };
 const polar = (r, deg) => [CX + r * Math.cos((deg * Math.PI) / 180), CY + r * Math.sin((deg * Math.PI) / 180)];
+const dots = (x0, y0, dx, dy, n, r = 1.3, c = C.dim) => Array.from({ length: n }, (_, i) => `<circle cx="${x0 + dx * i}" cy="${y0 + dy * i}" r="${r}" fill="${c}"/>`).join('');
 
 function wall() {
-  const seams = '<path d="M0 26H400M44 26V300M356 26V300" stroke="#0b0c0d" stroke-width="2" opacity=".7"/><path d="M0 27.5H400M45.5 27.5V300M357.5 27.5V300" stroke="#9aa0a6" stroke-width=".6" opacity=".35"/>';
+  // frame of the vault wall: panel seams and sparse rivet dots
+  const seams = `<path d="M0 26H400M44 26V300M356 26V300" stroke="${C.line}" stroke-width="1"/>`;
   const rivets = [
-    ...[70, 150, 230, 310].map((x) => rivetRow(x - 16, 12, 8, 0, 5, 2.6)),
-    ...[60, 340].map((x) => rivetRow(x - 8, 40, 8, 0, 3, 2.4)),
-    rivetRow(20, 60, 0, 12, 4, 2.4), rivetRow(20, 190, 0, 12, 6, 2.4), rivetRow(380, 60, 0, 12, 4, 2.4), rivetRow(380, 190, 0, 12, 6, 2.4),
-    rivetRow(58, 280, 8, 0, 3, 2.4), rivetRow(326, 280, 8, 0, 3, 2.4),
+    ...[70, 150, 230, 310].map((x) => dots(x - 12, 13, 6, 0, 5)),
+    dots(22, 70, 0, 10, 4), dots(22, 200, 0, 10, 5), dots(378, 70, 0, 10, 4), dots(378, 200, 0, 10, 5),
   ].join('');
-  // clamps the bars throw into: left (180°), upper right (-50°), lower right (50°)
-  const clamp = (deg, d = R + 4) => { const [x, y] = polar(d, deg); return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg})"><rect x="-6" y="-17" width="30" height="34" rx="5" fill="url(#vdSteelV)" stroke="#2b2e31"/><rect x="-10" y="-5" width="26" height="10" rx="2" fill="#141516"/>${rv(14, -12, 2)}${rv(14, 12, 2)}</g>`; };
-  return `<svg viewBox="0 0 400 300" class="wl" aria-hidden="true"><use href="#vdDefs"/>
-    <rect width="400" height="300" fill="url(#vdWall)"/><rect width="400" height="300" filter="url(#vdBrush)" opacity=".55"/>
-    ${seams}${rivets}
-    <circle cx="${CX}" cy="${CY}" r="${R + 6}" fill="#050505" stroke="#26292c" stroke-width="3"/>
-    <rect x="58" y="36" width="56" height="228" rx="10" fill="#0b0c0d" opacity=".55"/>
+  // clamps the bars throw into: left, upper right, lower right
+  const clamp = (deg, d = R + 4) => { const [x, y] = polar(d, deg); return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg})"><rect x="-6" y="-15" width="26" height="30" rx="3" fill="${C.panel}" stroke="${C.mut}" stroke-width="1"/><rect x="-10" y="-4.5" width="22" height="9" fill="${C.bg}" stroke="${C.dim}" stroke-width=".8"/>${dots(13, -9, 0, 18, 2, 1.2, C.mut)}</g>`; };
+  return `<svg viewBox="0 0 400 300" class="wl" aria-hidden="true">
+    <rect width="400" height="300" fill="${C.bg}"/>${seams}${rivets}
+    <circle cx="${CX}" cy="${CY}" r="${R + 6}" fill="${C.bg}" stroke="${C.line}" stroke-width="1"/>
     ${clamp(180, R + 70)}${clamp(-50)}${clamp(50)}
   </svg>`;
 }
 
 function inside() {
-  const bars = [0, 1, 2, 3, 4].map((i) => `<rect x="${CX - 46 + (i % 2) * 6}" y="${CY + 30 - i * 15}" width="${86 - (i % 2) * 12}" height="11" rx="1.5" class="gb"/>`).join('');
+  const bars = [0, 1, 2, 3, 4].map((i) => `<rect x="${CX - 46 + (i % 2) * 6}" y="${CY + 30 - i * 15}" width="${86 - (i % 2) * 12}" height="10" class="gb"/>`).join('');
   return `<svg viewBox="0 0 400 300" class="ins" aria-hidden="true">
-    <circle cx="${CX}" cy="${CY}" r="${R + 2}" fill="url(#vdInside)"/>
-    <circle cx="${CX}" cy="${CY}" r="${R - 4}" fill="none" stroke="url(#vdBevel)" stroke-width="12"/>
-    <circle cx="${CX}" cy="${CY}" r="${R - 10.5}" fill="none" stroke="#000" stroke-width="1.5" opacity=".8"/>
+    <circle cx="${CX}" cy="${CY}" r="${R + 2}" fill="${C.bg}"/>
+    <circle cx="${CX}" cy="${CY}" r="${R - 4}" fill="none" stroke="${C.dim}" stroke-width="1"/>
+    <circle cx="${CX}" cy="${CY}" r="${R - 12}" fill="none" stroke="${C.line}" stroke-width="1"/>
     <g class="stack">${bars}</g></svg>`;
 }
 
 function doorLayer() {
-  const rim = Array.from({ length: 36 }, (_, i) => { const [x, y] = polar(R - 9, i * 10); return rv(x.toFixed(1), y.toFixed(1), 2.1); }).join('');
-  const spokes = Array.from({ length: 8 }, (_, i) => `<g transform="rotate(${i * 45} ${CX} ${CY})"><rect x="${CX - 2.6}" y="${CY - 62}" width="5.2" height="30" rx="2" fill="url(#vdSteelH)"/><rect x="${CX - 4}" y="${CY - 70}" width="8" height="12" rx="4" fill="url(#vdSteelH)" stroke="#3b3f43" stroke-width=".6"/></g>`).join('');
-  const inner = Array.from({ length: 8 }, (_, i) => `<rect x="${CX - 1.6}" y="${CY - 20}" width="3.2" height="20" fill="#5d6268" transform="rotate(${i * 45} ${CX} ${CY})"/>`).join('');
-  const hubRivets = Array.from({ length: 16 }, (_, i) => { const [x, y] = polar(41, i * 22.5); return rv(x.toFixed(1), y.toFixed(1), 1.6); }).join('');
-  const bar = (deg, len) => `<g transform="rotate(${deg} ${CX} ${CY})"><g class="slide"><rect x="${CX + 30}" y="${CY - 3.6}" width="${len - 30}" height="7.2" rx="3.6" fill="url(#vdRod)"/><rect x="${CX + len * 0.55}" y="${CY - 7}" width="14" height="14" rx="2" fill="url(#vdSteelV)" stroke="#3b3f43" stroke-width=".6"/></g><rect x="${CX + len * 0.55 - 22}" y="${CY - 9}" width="10" height="18" rx="2" fill="url(#vdSteelV)" stroke="#3b3f43" stroke-width=".6"/></g>`;
-  const barrel = (x, y, h) => `<rect x="${x}" y="${y}" width="22" height="${h}" rx="9" fill="url(#vdSteelH)" stroke="#33373a" stroke-width=".8"/><rect x="${x}" y="${y + h / 2 - 1}" width="22" height="2" fill="#2a2d30" opacity=".6"/>`;
+  const ticks = Array.from({ length: 72 }, (_, i) => { const a = i * 5, [x1, y1] = polar(R - 6, a), [x2, y2] = polar(R - (i % 6 ? 9 : 13), a); return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${i % 6 ? C.dim : C.mut}" stroke-width="1"/>`; }).join('');
+  const spokes = Array.from({ length: 8 }, (_, i) => `<g transform="rotate(${i * 45} ${CX} ${CY})"><line x1="${CX}" y1="${CY - 30}" x2="${CX}" y2="${CY - 60}" stroke="${C.txt}" stroke-width="2.2"/><circle cx="${CX}" cy="${CY - 64}" r="4.2" fill="${C.bg}" stroke="${C.txt}" stroke-width="1.6"/></g>`).join('');
+  const inner = Array.from({ length: 8 }, (_, i) => `<line x1="${CX}" y1="${CY}" x2="${CX}" y2="${CY - 19}" stroke="${C.mut}" stroke-width="1.2" transform="rotate(${i * 45 + 22.5} ${CX} ${CY})"/>`).join('');
+  const bar = (deg, len) => `<g transform="rotate(${deg} ${CX} ${CY})"><g class="slide"><rect x="${CX + 34}" y="${CY - 2.5}" width="${len - 34}" height="5" fill="${C.bg}" stroke="${C.mut}" stroke-width="1"/><rect x="${CX + len * 0.55}" y="${CY - 6}" width="11" height="12" fill="${C.bg}" stroke="${C.txt}" stroke-width="1"/></g><rect x="${CX + len * 0.55 - 20}" y="${CY - 8}" width="8" height="16" fill="${C.panel}" stroke="${C.mut}" stroke-width="1"/></g>`;
+  const barrel = (x, y, h) => `<rect x="${x}" y="${y}" width="18" height="${h}" rx="3" fill="${C.panel}" stroke="${C.mut}" stroke-width="1"/><line x1="${x}" y1="${y + h / 2}" x2="${x + 18}" y2="${y + h / 2}" stroke="${C.dim}"/>`;
+  const plate = 'M70 42h66a12 12 0 0 1 12 12v24h-22a8 8 0 0 0-8 8v128a8 8 0 0 0 8 8h22v24a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V54a12 12 0 0 1 12-12z';
   return `<svg viewBox="0 0 400 300" class="dsvg" aria-hidden="true">
-    <path d="M70 42h66a12 12 0 0 1 12 12v24h-22a8 8 0 0 0-8 8v128a8 8 0 0 0 8 8h22v24a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V54a12 12 0 0 1 12-12z" fill="url(#vdSteelD)" stroke="#2d3033" stroke-width="1.2"/>
-    <path d="M70 42h66a12 12 0 0 1 12 12v24h-22a8 8 0 0 0-8 8v128a8 8 0 0 0 8 8h22v24a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V54a12 12 0 0 1 12-12z" filter="url(#vdBrush)" opacity=".5"/>
-    ${barrel(64, 36, 34)}${barrel(64, 230, 34)}
-    ${rivetRow(92, 52, 0, 9, 3, 2)}${rivetRow(102, 52, 0, 9, 3, 2)}${rivetRow(92, 230, 0, 9, 3, 2)}${rivetRow(102, 230, 0, 9, 3, 2)}
-    <circle cx="${CX}" cy="${CY}" r="${R}" fill="url(#vdDoor)" stroke="#2a2d30" stroke-width="2"/>
-    <circle cx="${CX}" cy="${CY}" r="${R}" filter="url(#vdBrush)" opacity=".45"/>
-    <circle cx="${CX}" cy="${CY}" r="${R - 9}" fill="none" stroke="#7d838a" stroke-width="3.5"/>
-    <circle cx="${CX}" cy="${CY}" r="${R - 9}" fill="none" stroke="#d6dadd" stroke-width=".8" opacity=".7"/>
-    ${rim}
-    <rect x="152" y="66" width="120" height="168" rx="14" fill="none" stroke="#5f656b" stroke-width="2"/><rect x="153.5" y="67.5" width="117" height="165" rx="13" fill="none" stroke="#e1e4e7" stroke-width=".6" opacity=".5"/>
-    ${barrel(CX - 11, CY - R - 4, 40)}${barrel(CX - 11, CY + R - 36, 40)}
+    <path d="${plate}" fill="${C.panel}" stroke="${C.mut}" stroke-width="1.2"/>
+    ${barrel(66, 36, 32)}${barrel(66, 232, 32)}
+    ${dots(96, 54, 0, 8, 3, 1.3, C.mut)}${dots(104, 54, 0, 8, 3, 1.3, C.mut)}${dots(96, 230, 0, 8, 3, 1.3, C.mut)}${dots(104, 230, 0, 8, 3, 1.3, C.mut)}
+    <circle cx="${CX}" cy="${CY}" r="${R}" fill="${C.face}" stroke="${C.txt}" stroke-width="1.5"/>
+    ${ticks}
+    <rect x="152" y="66" width="120" height="168" rx="10" fill="none" stroke="${C.line}" stroke-width="1.2"/>
+    ${barrel(CX - 9, CY - R - 4, 36)}${barrel(CX - 9, CY + R - 32, 36)}
     <g class="bars">${bar(180, R + 74)}${bar(-50, R + 6)}${bar(50, R + 6)}</g>
     <g class="wheel">
-      <circle cx="${CX}" cy="${CY}" r="46" fill="url(#vdHub)" stroke="#3a3e42" stroke-width="1.2"/>
-      ${hubRivets}${spokes}
-      <circle cx="${CX}" cy="${CY}" r="30" fill="none" stroke="url(#vdSteelH)" stroke-width="7"/>
-      <circle cx="${CX}" cy="${CY}" r="22" fill="#1b1d1f"/>${inner}
-      <circle cx="${CX}" cy="${CY}" r="8" fill="url(#vdCap)" stroke="#3a3e42" stroke-width=".8"/>
+      <circle cx="${CX}" cy="${CY}" r="44" fill="${C.face}" stroke="${C.dim}" stroke-width="1"/>
+      ${spokes}
+      <circle cx="${CX}" cy="${CY}" r="30" fill="${C.bg}" stroke="${C.txt}" stroke-width="2.5"/>
+      <circle cx="${CX}" cy="${CY}" r="21" fill="none" stroke="${C.red}" stroke-width="1"/>${inner}
+      <circle cx="${CX}" cy="${CY}" r="6" fill="${C.bg}" stroke="${C.txt}" stroke-width="1.5"/>
     </g>
-    <g class="dial"><circle cx="318" cy="${CY}" r="13" fill="url(#vdCap)" stroke="#3a3e42"/><circle cx="318" cy="${CY}" r="4" fill="#1b1d1f"/>
-      ${[0, 120, 240].map((d) => `<rect x="316.8" y="${CY - 24}" width="2.4" height="14" rx="1.2" fill="url(#vdSteelH)" transform="rotate(${d} 318 ${CY})"/>`).join('')}</g>
-    <circle cx="318" cy="${CY - 26}" r="3" class="led"/>
-    <path d="M336 118h14a8 8 0 0 1 8 8v48a8 8 0 0 1-8 8h-14" fill="none" stroke="url(#vdRod)" stroke-width="6" stroke-linecap="round"/>
-    <circle cx="336" cy="118" r="5" fill="url(#vdCap)"/><circle cx="336" cy="182" r="5" fill="url(#vdCap)"/>
+    <g class="dial"><circle cx="318" cy="${CY}" r="12" fill="${C.bg}" stroke="${C.mut}" stroke-width="1.2"/><circle cx="318" cy="${CY}" r="3" fill="${C.mut}"/>
+      ${[0, 120, 240].map((d) => `<line x1="318" y1="${CY - 12}" x2="318" y2="${CY - 22}" stroke="${C.mut}" stroke-width="1.6" transform="rotate(${d} 318 ${CY})"/>`).join('')}
+      <line x1="318" y1="${CY - 4}" x2="318" y2="${CY - 10}" stroke="${C.red}" stroke-width="1.4"/></g>
+    <circle cx="318" cy="${CY - 30}" r="2.6" class="led"/>
+    <path d="M338 120h12a6 6 0 0 1 6 6v48a6 6 0 0 1-6 6h-12" fill="none" stroke="${C.mut}" stroke-width="3" stroke-linecap="round"/>
   </svg>`;
 }
 
-const DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="vdDefs">
-  <linearGradient id="vdWall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7076"/><stop offset=".45" stop-color="#3d4145"/><stop offset="1" stop-color="#1c1e20"/></linearGradient>
-  <linearGradient id="vdSteelD" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e4e7ea"/><stop offset=".5" stop-color="#9da3a9"/><stop offset="1" stop-color="#5d6268"/></linearGradient>
-  <radialGradient id="vdDoor" cx=".38" cy=".3" r=".85"><stop offset="0" stop-color="#eef0f2"/><stop offset=".45" stop-color="#aeb3b8"/><stop offset="1" stop-color="#585d62"/></radialGradient>
-  <radialGradient id="vdHub" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#d9dde0"/><stop offset="1" stop-color="#6c7176"/></radialGradient>
-  <radialGradient id="vdCap" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#b5babf"/><stop offset="1" stop-color="#53585d"/></radialGradient>
-  <linearGradient id="vdSteelH" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6a6f74"/><stop offset=".35" stop-color="#f3f5f6"/><stop offset=".6" stop-color="#a9aeb3"/><stop offset="1" stop-color="#4e5257"/></linearGradient>
-  <linearGradient id="vdSteelV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eceef0"/><stop offset=".5" stop-color="#9ba0a5"/><stop offset="1" stop-color="#4d5156"/></linearGradient>
-  <linearGradient id="vdRod" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a5f64"/><stop offset=".4" stop-color="#f6f7f8"/><stop offset="1" stop-color="#5a5f64"/></linearGradient>
-  <linearGradient id="vdBevel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1a1c1e"/><stop offset=".5" stop-color="#7d8389"/><stop offset="1" stop-color="#2b2e31"/></linearGradient>
-  <radialGradient id="vdInside" cx=".5" cy=".55" r=".6"><stop offset="0" stop-color="#2a0508"/><stop offset=".7" stop-color="#090203"/><stop offset="1" stop-color="#000"/></radialGradient>
-  <radialGradient id="vdRvG" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#a7acb1"/><stop offset="1" stop-color="#34383b"/></radialGradient>
-  <circle id="vdRv" r="3.2" fill="url(#vdRvG)" stroke="#202224" stroke-width=".5"/>
-  <filter id="vdBrush" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="0.006 0.7" numOctaves="2" seed="7"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 -.35"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-</defs></svg>`;
-
-const slab = (z, shade) => `<svg viewBox="0 0 400 300" class="slab" style="transform:translateZ(${z}px)" aria-hidden="true"><circle cx="${CX}" cy="${CY}" r="${R - 1}" fill="${shade}"/><path d="M70 42h66a12 12 0 0 1 12 12v188a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V54a12 12 0 0 1 12-12z" fill="${shade}"/></svg>`;
-const SLABS = [[-3, '#8d9298'], [-6, '#6f7479'], [-9, '#5a5f64'], [-12, '#43474b'], [-15, '#2e3134']].map(([z, c]) => slab(z, c)).join('');
+const DEFS = '';
+const slab = (z, shade) => `<svg viewBox="0 0 400 300" class="slab" style="transform:translateZ(${z}px)" aria-hidden="true"><circle cx="${CX}" cy="${CY}" r="${R - 1}" fill="${shade}"/><path d="M70 42h66a12 12 0 0 1 12 12v24h-22a8 8 0 0 0-8 8v128a8 8 0 0 0 8 8h22v24a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V54a12 12 0 0 1 12-12z" fill="${shade}"/></svg>`;
+const SLABS = [[-3, '#2a2a2a'], [-6, '#1e1e1e'], [-9, '#161616'], [-12, '#101010'], [-15, '#0a0a0a']].map(([z, c]) => slab(z, c)).join('');
 const parts = { wall: wall(), inside: inside(), door: doorLayer() };
 
-/** The whole door; `state` is one of sealed spin unlock open empty lock alert none. */
+/** The whole door; `state` is one of sealed open empty alert none (motion is played separately). */
 export function vaultDoor(state, label = '', width = 312) {
   return `<button type="button" class="vd s-${state}" id="vd" data-act="tapDoor" style="--w:${width}px" aria-label="vault door: ${state}">
-    ${DEFS}<div class="vl">${parts.wall}</div><div class="vl">${parts.inside}</div><div class="vl vdoor">${SLABS}${parts.door}</div>
+    <div class="vl">${parts.wall}</div><div class="vl">${parts.inside}</div><div class="vl vdoor">${SLABS}${parts.door}</div>
     <div class="lb" id="vdl">${label.replace(/[<>&]/g, '')}</div></button>`;
 }
 
@@ -168,8 +147,8 @@ export async function playStack(root, dir) {
   const s = root?.querySelector('.stack'); if (!s || reduce()) { root?.classList.toggle('nostack', false); return; }
   root.classList.remove('nostack');
   const bars = [...s.querySelectorAll('.gb')];
-  if (dir === 'in') await all(bars.map((b, i) => run(b, [{ transform: 'translateY(-40px)', opacity: 0 }, { transform: 'translateY(0)', opacity: .9 }], { duration: 420, delay: i * 110, easing: 'cubic-bezier(.3,1.3,.5,1)' })));
-  else await run(bars[bars.length - 1], [{ transform: 'translate(0,0)', opacity: .9 }, { transform: 'translate(-80px,10px)', opacity: 0 }], { duration: 700, easing: 'ease-in' });
+  if (dir === 'in') await all(bars.map((b, i) => run(b, [{ transform: 'translateY(-40px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 420, delay: i * 110, easing: 'cubic-bezier(.3,1.3,.5,1)' })));
+  else await run(bars[bars.length - 1], [{ transform: 'translate(0,0)', opacity: 1 }, { transform: 'translate(-80px,10px)', opacity: 0 }], { duration: 700, easing: 'ease-in' });
 }
 
 /** Working: someone is dialling the combination (signing, checking). */

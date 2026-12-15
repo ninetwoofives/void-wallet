@@ -134,15 +134,15 @@ pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;backgro
 .vd{--w:312px;position:relative;width:var(--w);aspect-ratio:4/3;margin:0 auto 14px;display:block;flex:none;border:0;padding:0;background:#000;cursor:pointer;perspective:1100px;border-radius:4px}
 .vd .vl{position:absolute;inset:0}.vd .vl svg{display:block;width:100%;height:100%}
 .vd .vl:first-of-type{border-radius:4px;overflow:hidden}
-.vd .vdoor{transform-origin:18.75% 50%;transform-style:preserve-3d;filter:drop-shadow(-6px 8px 10px rgba(0,0,0,.6))}
+.vd .vdoor{transform-origin:18.75% 50%;transform-style:preserve-3d}
 .vd .vdoor svg{position:absolute;inset:0}.vd .vdoor .dsvg{transform:translateZ(0)}
 .vd .wheel{transform-box:view-box;transform-origin:230px 150px}
 .vd .dial{transform-box:view-box;transform-origin:318px 150px}
-.vd .gb{fill:var(--red);opacity:.9;transform-box:fill-box}
+.vd .gb{fill:none;stroke:var(--red);stroke-width:1.5;transform-box:fill-box}
 .vd .led{fill:var(--red);filter:drop-shadow(0 0 3px var(--red))}
-.vd.unlatched .led,.vd.s-open .led,.vd.s-empty .led{fill:#2a2d30;filter:none}
+.vd.unlatched .led,.vd.s-open .led,.vd.s-empty .led{fill:#2a2a2a;filter:none}
 .vd.working .led{animation:vdBlink .5s steps(2) infinite}
-.vd.s-open .vdoor,.vd.s-empty .vdoor{transform:translateZ(6px) rotateY(-74deg);filter:brightness(.62) drop-shadow(-6px 8px 10px rgba(0,0,0,.6))}
+.vd.s-open .vdoor,.vd.s-empty .vdoor{transform:translateZ(6px) rotateY(-74deg);filter:brightness(.62)}
 .vd.s-open .slide,.vd.s-empty .slide{transform:translateX(-16px)}
 .vd.s-open .wheel,.vd.s-empty .wheel{transform:rotate(-135deg)}
 .vd.s-empty .stack,.vd.nostack .stack{opacity:0}
