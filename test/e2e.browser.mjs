@@ -20,6 +20,8 @@ import * as Bt from '../src/btc.js';
 import * as NFT from '../src/nft.js';
 import * as SW from '../src/swap.js';
 import * as QV from '../src/vault.js';
+import * as CL from '../src/chainlink.js';
+let clAsked = 0;
 import * as PY from '../src/pyth.js';
 import { verifyMessage, verifyTypedData } from 'ethers';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -45,7 +47,7 @@ function packTok(mint, owner, amount) { const d = new Uint8Array(165), v = new D
 const tokAmount = (net, addr) => { const a = svm[net].getAccount(addr); return a.exists ? new DataView(a.data.buffer, a.data.byteOffset).getBigUint64(64, true) : null; };
 for (const net of ['test', 'main']) svm[net].setAccount({ address: USDC[net], data: packMint(6), executable: false, lamports: lamports(10_000_000n), programAddress: S.PROGRAM.token, space: 82n });
 
-const PYTH_USD = { solana: 100, ethereum: 3000, bitcoin: 90000, 'usd-coin': 1, tether: 1, dai: 1, 'jupiter-exchange-solana': 0.5 }; // bonk: no fresh feed, as on mainnet
+const PYTH_USD = { solana: 100, ethereum: 3000, bitcoin: 90000, 'usd-coin': 1, tether: 1, 'jupiter-exchange-solana': 0.5 }; // bonk, dai: no fresh feed, as on mainnet
 function pythData(feedHex, usd) {
   const d = new Uint8Array(134), v = new DataView(d.buffer), price = BigInt(Math.round(usd * 1e8)), now = BigInt(Math.floor(Date.now() / 1000));
   d[40] = 1; // verification level: Full
@@ -124,6 +126,11 @@ function ethHandler(net) {
       case 'eth_maxPriorityFeePerGas': return '0x' + TIP.toString(16);
       case 'eth_call': {
         const { to, data } = params[0];
+        if (lc(to) === lc(CL.FEEDS.dai) && data === CL.LATEST_ROUND) { // Chainlink DAI / USD, fresh
+          clAsked++;
+          const now = BigInt(Math.floor(Date.now() / 1000));
+          return '0x' + [7n, 99_940_000n, now - 60n, now - 60n, 7n].map((w) => w.toString(16).padStart(64, '0')).join('');
+        }
         if (data.startsWith('0x70a08231')) return '0x' + tokBal(to, '0x' + data.slice(34)).toString(16).padStart(64, '0');
         if (data === E.erc20.decimals) return '0x' + '6'.padStart(64, '0');
         if (data === E.erc20.symbol) return '0x' + Buffer.from('MOCK'.padEnd(32, '\0')).toString('hex');
@@ -634,5 +641,6 @@ await page.fill('#pw', 'Void-test-password-1'); await page.keyboard.press('Enter
 await page.waitForSelector('text=TESTNET · NO VALUE', { timeout: 15000 }); step('lock / wrong password / unlock');
 
 await ctx.close();
+if (!clAsked) errors.push("DAI price never asked from Chainlink");
 console.log(JSON.stringify({ sol: seen.sol.length, eth: seen.eth.length, btc: seen.btc.length, errors }));
 if (errors.length) process.exit(1);
