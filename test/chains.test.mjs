@@ -137,3 +137,48 @@ test('BTC sweep sends everything minus fee; tiny change goes to the fee', () => 
   assert.equal(bitcoin.Transaction.fromHex(r2.hex).outs.length, 1, 'dust change dropped');
   assert.throws(() => B.buildSend({ utxos: [{ txid: 'ee'.repeat(32), vout: 0, value: 1000n, key: k }], to: B.btcKey(seed, 'test', 0, 5).address, amount: 900n, feeRate: 5, changeAddress: k.address, net: 'test' }));
 });
+
+for (const program of [S.PROGRAM.token, S.PROGRAM.token2022]) {
+  test(`burn on the real ${program === S.PROGRAM.token ? 'Token' : 'Token-2022'} program: supply goes down; burning all closes the account and returns its rent`, () => {
+    const svm = new LiteSVM().withDefaultPrograms();
+    const priv = C.solPriv(seed, 0), me = S.solAddress(priv), mint = base58.encode(C.randomBytes(32));
+    svm.airdrop(me, lamports(1_000_000_000n));
+    svm.setAccount({ address: mint, data: packMint(6, 50_000_000n), executable: false, lamports: lamports(10_000_000n), programAddress: program, space: 82n });
+    const acct = S.ataOf(me, mint, program);
+    svm.setAccount({ address: acct, data: packTokenAccount(mint, me, 50_000_000n), executable: false, lamports: lamports(2_039_280n), programAddress: program, space: 165n });
+    const asset = { kind: 'spl', mint, decimals: 6, program };
+    const supply = () => new DataView(svm.getAccount(mint).data.buffer, svm.getAccount(mint).data.byteOffset).getBigUint64(36, true);
+    const run = (ixs) => { svm.expireBlockhash(); const r = svm.sendTransaction(getTransactionDecoder().decode(S.signMessage(priv, S.compileMessage(me, ixs, svm.latestBlockhash())).tx)); assert.ok(!('err' in r) || r.err() == null, 'tx failed: ' + (r.meta?.().logs?.().join('\n') ?? String(r.err?.()))); };
+    // part: tokens burned, account stays
+    run(S.burnInstructions(me, asset, 20_000_000n, false));
+    assert.equal(tokenAmount(svm, acct), 30_000_000n); assert.equal(supply(), 30_000_000n);
+    // all + close: account gone, its rent back to the owner (minus the fee)
+    const before = svm.getBalance(me);
+    run(S.burnInstructions(me, asset, 30_000_000n, true));
+    assert.equal(supply(), 0n);
+    assert.equal(svm.getAccount(acct).exists, false);
+    assert.equal(svm.getBalance(me), before + 2_039_280n - 5000n);
+  });
+}
+
+test('SOL burn goes to the incinerator, which no key controls', () => {
+  assert.equal(base58.decode(S.INCINERATOR).length, 32);
+  assert.equal(S.onCurve(base58.decode(S.INCINERATOR)), false, 'off the curve: no private key can exist');
+  assert.equal(E.DEAD.toLowerCase(), '0x000000000000000000000000000000000000dead');
+});
+
+test('BTC burn: value goes to an OP_RETURN output nobody can spend, change to a fresh address', () => {
+  const k = B.btcKey(seed, 'test', 0, 0), ch = B.btcKey(seed, 'test', 1, 2);
+  const r = B.buildSend({ utxos: [{ txid: 'ab'.repeat(32), vout: 0, value: 50_000n, key: k, exposed: false }], to: 'OP_RETURN', amount: 10_000n, feeRate: 2, changeAddress: ch.address, net: 'test', burn: true });
+  const tx = bitcoin.Transaction.fromHex(r.hex);
+  assert.equal(tx.outs.length, 2);
+  const burnOut = tx.outs[0];
+  assert.equal(burnOut.script[0], bitcoin.opcodes.OP_RETURN);
+  assert.equal(BigInt(burnOut.value), 10_000n);
+  assert.equal(Buffer.from(bitcoin.script.decompile(burnOut.script)[1]).toString(), 'void burn');
+  assert.equal(bitcoin.address.fromOutputScript(tx.outs[1].script, bitcoin.networks.testnet), ch.address);
+  assert.equal(50_000n - 10_000n - BigInt(tx.outs[1].value), r.fee);
+  assert.ok(r.fee >= BigInt(r.vsize) * 2n, 'fee covers the real size');
+  // small burns are fine: OP_RETURN has no dust floor
+  assert.doesNotThrow(() => B.buildSend({ utxos: [{ txid: 'cd'.repeat(32), vout: 0, value: 5_000n, key: k }], to: 'OP_RETURN', amount: 100n, feeRate: 1, changeAddress: ch.address, net: 'test', burn: true }));
+});

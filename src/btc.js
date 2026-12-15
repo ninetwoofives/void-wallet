@@ -18,7 +18,10 @@ export function outScript(address, net) {
 export const validBtcAddress = (a, net) => typeof a === 'string' && a.length < 100 && !!outScript(a.trim(), net);
 
 // virtual size of each output type, for fee estimates
+// A burn: OP_RETURN can never be spent, so coins put there are provably gone.
+export const BURN_SCRIPT = btc.Script.encode(['RETURN', new TextEncoder().encode('void burn')]);
 function outVsize(script) {
+  if (script[0] === 0x6a) return 9 + script.length;
   const t = btc.OutScript.decode(script).type;
   return { wpkh: 31, tr: 43, wsh: 43, sh: 32, pkh: 34 }[t] ?? 43;
 }
@@ -26,8 +29,8 @@ export const IN_VSIZE = 68, OVERHEAD = 11;
 
 // Picks coins (already-exposed addresses first, then largest), builds and signs.
 // utxos: [{ txid, vout, value(bigint), key: {priv, pub}, exposed }]
-export function buildSend({ utxos, to, amount, feeRate, changeAddress, net, sweep = false }) {
-  const n = NETWORKS[net], toScript = outScript(to, net);
+export function buildSend({ utxos, to, amount, feeRate, changeAddress, net, sweep = false, burn = false }) {
+  const n = NETWORKS[net], toScript = burn ? BURN_SCRIPT : outScript(to, net);
   if (!toScript) throw new Error('bad address');
   const rate = BigInt(Math.max(1, Math.ceil(feeRate)));
   const pool = [...utxos].sort((a, b) => (b.exposed - a.exposed) || (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
@@ -38,7 +41,7 @@ export function buildSend({ utxos, to, amount, feeRate, changeAddress, net, swee
   if (sweep) {
     chosen.push(...pool); total = pool.reduce((s, u) => s + u.value, 0n);
     f = fee(chosen.length, destV); send = total - f;
-    if (send < BTC.dust) throw new Error('too small to cover the fee');
+    if (send < (burn ? 1n : BTC.dust)) throw new Error('too small to cover the fee');
   } else {
     for (const u of pool) {
       chosen.push(u); total += u.value;
@@ -48,9 +51,9 @@ export function buildSend({ utxos, to, amount, feeRate, changeAddress, net, swee
     if (total < amount + f) throw new Error('not enough BTC (incl. fee)');
     change = total - amount - f;
     if (change < BTC.dust) { f += change; change = 0n; } // dust goes to the miner
-    if (amount < BTC.dust) throw new Error('amount below dust (546 sats)');
+    if (!burn && amount < BTC.dust) throw new Error('amount below dust (546 sats)');
   }
-  const tx = new btc.Transaction();
+  const tx = new btc.Transaction({ allowUnknownOutputs: burn });
   for (const u of chosen) tx.addInput({ txid: u.txid, index: u.vout, witnessUtxo: { script: btc.p2wpkh(u.key.pub, n).script, amount: u.value } });
   tx.addOutput({ script: toScript, amount: send });
   if (change > 0n) tx.addOutputAddress(changeAddress, change, n);

@@ -1,4 +1,4 @@
-# Void Wallet (v0.6.3)
+# Void Wallet (v0.6.4)
 
 A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
 
@@ -35,6 +35,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Before you sign | Each send is simulated on the node first (Solana `simulateTransaction`, Ethereum `eth_estimateGas`). Also checks the address, flags first-time and lookalike addresses, warns on unknown tokens, and on mainnet checks the USD send limit |
 | Quick amounts | $5 · $20 · $100 · $500 · $2k · $10k buttons fill the amount on mainnet. You can always type any amount |
 | Send limit | A per-send USD cap on mainnet: $100 (default), $500, $2k, $10k or off. Turning it off needs a tick and a hold; sends over $1,000 still get a warning. Fees are per send, so one big send costs no more than a small one |
+| Burn | SEND → [ BURN ], or [ BURN ] on an NFT. Solana tokens and NFTs are burned by the token program (supply goes down); burning all of one closes its account and returns ~0.002 SOL rent. SOL goes to the incinerator (`1nc1nerator…`), ETH, ERC-20 and ERC-721 to `0x…dEaD`, BTC into an `OP_RETURN` output that can never be spent. Needs the word BURN typed and a hold; the send limit doesn't apply because nothing can be taken by anyone |
 | Swaps (mainnet) | Solana: SOL ↔ Solana tokens via Jupiter. Ethereum: ETH ↔ ERC-20 via KyberSwap. Each swap transaction is checked before you sign: Jupiter swaps may only call Jupiter, token and system programs; KyberSwap swaps must go to its known router; approvals are for the exact amount, never unlimited. Same-chain only, no bridges |
 | NFTs | Solana NFTs listed by themselves (DAS if your node has it, else on-chain metadata). Ethereum ERC-721 added by contract and id. Pictures are off until you turn them on, because they load from each NFT's server. Programmable and compressed NFTs are shown but can't be sent yet |
 | Websites | Pages can find Void as a Solana wallet (Wallet Standard) and an Ethereum wallet (EIP-1193, announced via EIP-6963). Every connect and signature opens an approval window. Solana transactions are simulated and show your balance changes; Ethereum transactions are simulated and decoded. Known drainer patterns (assigning your account away, changing a token account's owner) are blocked; approvals, permits and "approve all NFTs" get red warnings; a sign-in message for a different site is blocked. Disconnect sites under SET → connected sites |

@@ -41,6 +41,9 @@ export const ix = {
     keys: [key(payer, true, true), key(ata, false, true), key(owner, false, false), key(mint, false, false), key(PROGRAM.system, false, false), key(tokenProgram, false, false)], data: Uint8Array.of(1) }),
   transferChecked: (src, mint, dst, owner, amount, decimals, tokenProgram) => ({ programId: tokenProgram,
     keys: [key(src, false, true), key(mint, false, false), key(dst, false, true), key(owner, true, false)], data: concatBytes(Uint8Array.of(12), u64le(amount), Uint8Array.of(decimals)) }),
+  burnChecked: (account, mint, owner, amount, decimals, tokenProgram) => ({ programId: tokenProgram,
+    keys: [key(account, false, true), key(mint, false, true), key(owner, true, false)], data: concatBytes(Uint8Array.of(15), u64le(amount), Uint8Array.of(decimals)) }),
+  closeAccount: (account, dest, owner, tokenProgram) => ({ programId: tokenProgram, keys: [key(account, false, true), key(dest, false, true), key(owner, true, false)], data: Uint8Array.of(9) }),
   cuLimit: (units) => ({ programId: PROGRAM.budget, keys: [], data: concatBytes(Uint8Array.of(2), u32le(units)) }),
   cuPrice: (microLamports) => ({ programId: PROGRAM.budget, keys: [], data: concatBytes(Uint8Array.of(3), u64le(microLamports)) }),
 };
@@ -74,6 +77,15 @@ export function sendInstructions(from, asset, to, amount) {
   const prog = asset.program || PROGRAM.token;
   const src = ataOf(from, asset.mint, prog), dst = ataOf(to, asset.mint, prog);
   return [ix.createAtaIdempotent(from, dst, to, asset.mint, prog), ix.transferChecked(src, asset.mint, dst, from, amount, asset.decimals, prog)];
+}
+
+// SOL sent here is gone: no key exists for this address.
+export const INCINERATOR = '1nc1nerator11111111111111111111111111111111';
+// Burns tokens with the token program (supply goes down). With close, the empty
+// token account is closed too and its rent comes back to the owner.
+export function burnInstructions(owner, asset, amount, close) {
+  const prog = asset.program || PROGRAM.token, acct = ataOf(owner, asset.mint, prog);
+  return [ix.burnChecked(acct, asset.mint, owner, amount, asset.decimals, prog), ...(close ? [ix.closeAccount(acct, owner, owner, prog)] : [])];
 }
 
 // ---------- wire transactions from websites (legacy and v0) ----------
