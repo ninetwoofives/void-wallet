@@ -38,8 +38,9 @@ export function jupiter(key, fetchFn = (...a) => fetch(...a)) {
 }
 
 // KyberSwap aggregator on Ethereum mainnet. Sends no key, only a client name.
-export function kyber(fetchFn = (...a) => fetch(...a)) {
-  const base = 'https://aggregator-api.kyberswap.com/ethereum/api/v1', headers = { 'content-type': 'application/json', 'x-client-id': 'void-wallet' };
+export function kyber(fetchFn = (...a) => fetch(...a), chain = 'ethereum') {
+  if (!/^[a-z]+$/.test(chain)) throw new Error('bad chain');
+  const base = `https://aggregator-api.kyberswap.com/${chain}/api/v1`, headers = { 'content-type': 'application/json', 'x-client-id': 'void-wallet' };
   return {
     async quote({ tokenIn, tokenOut, amount }) {
       const q = new URLSearchParams({ tokenIn, tokenOut, amountIn: String(amount) });

@@ -268,14 +268,14 @@ function rlpDecode(b) {
   return item(0)[0];
 }
 const big = (u) => (u.length ? BigInt('0x' + hex.encode(u)) : 0n);
-function ethWorld(net) {
+function ethWorld(net, chainId = net === 'test' ? 11155111n : 1n, grant = net === 'test' ? 400_000_000_000_000_000n : 20_000_000_000_000_000n) {
   const bal = {}, nonce = {}; let me = null;
   const lc = (a) => a.toLowerCase();
   const BASE = 800_000_000n, TIP = 1_000_000_000n;
   return async ({ method, params }) => {
     switch (method) {
-      case 'eth_chainId': return net === 'test' ? '0xaa36a7' : '0x1';
-      case 'eth_getBalance': { const a = lc(params[0]); if (!me) { me = a; bal[a] = net === 'test' ? 400_000_000_000_000_000n : 20_000_000_000_000_000n; } return '0x' + (bal[a] ?? 0n).toString(16); }
+      case 'eth_chainId': return '0x' + chainId.toString(16);
+      case 'eth_getBalance': { const a = lc(params[0]); if (!me) { me = a; bal[a] = grant; } return '0x' + (bal[a] ?? 0n).toString(16); }
       case 'eth_getTransactionCount': return '0x' + (nonce[lc(params[0])] ?? 0).toString(16);
       case 'eth_getBlockByNumber': return { baseFeePerGas: '0x' + BASE.toString(16), number: '0x1312d00' };
       case 'eth_maxPriorityFeePerGas': return '0x' + TIP.toString(16);
@@ -284,6 +284,7 @@ function ethWorld(net) {
         const { to, data } = params[0];
         if (lc(to) === lc(CL.FEEDS.dai) && data === CL.LATEST_ROUND) { const t = BigInt(now() - 600); return '0x' + [9n, 99_960_000n, t, t, 9n].map((w) => w.toString(16).padStart(64, '0')).join(''); }
         if (data === E.erc20.decimals) return '0x' + '6'.padStart(64, '0');
+        if (lc(to) === '0x420000000000000000000000000000000000000f') return '0x' + (2000n).toString(16).padStart(64, '0'); // Base L1 fee oracle
         return '0x' + '0'.padStart(64, '0');
       }
       case 'eth_estimateGas': { const { value, data } = params[0]; if (data && data !== '0x') throw new Error('execution reverted: no tokens in the preview'); if (BigInt(value || 0) > (bal[me] ?? 0n)) throw new Error('insufficient funds'); return '0x5208'; }
@@ -341,11 +342,17 @@ function btcWorld(net) {
 }
 
 // ---------- routing ----------
-const W = { sol: { test: solWorld('test'), main: solWorld('main') }, eth: { test: ethWorld('test'), main: ethWorld('main') }, btc: { test: btcWorld('test'), main: btcWorld('main') } };
+const W = { sol: { test: solWorld('test'), main: solWorld('main') }, eth: { test: ethWorld('test'), main: ethWorld('main') }, btc: { test: btcWorld('test'), main: btcWorld('main') },
+  base: { test: ethWorld('test', 84532n, 50_000_000_000_000_000n), main: ethWorld('main', 8453n, 0n) },
+  bnb: { test: ethWorld('test', 97n, 500_000_000_000_000_000n), main: ethWorld('main', 56n, 0n) },
+  hype: { test: ethWorld('test', 998n, 2_000_000_000_000_000_000n), main: ethWorld('main', 999n, 0n) } };
 const ROUTES = [
   ['https://api.devnet.solana.com', 'rpc', W.sol.test], ['https://api.mainnet-beta.solana.com', 'rpc', W.sol.main],
   ['https://solana-rpc.publicnode.com', 'rpc', W.sol.main],
   ['https://ethereum-sepolia-rpc.publicnode.com', 'rpc', W.eth.test], ['https://ethereum-rpc.publicnode.com', 'rpc', W.eth.main],
+  ['https://base-sepolia-rpc.publicnode.com', 'rpc', W.base.test], ['https://base-rpc.publicnode.com', 'rpc', W.base.main],
+  ['https://bsc-testnet-rpc.publicnode.com', 'rpc', W.bnb.test], ['https://bsc-rpc.publicnode.com', 'rpc', W.bnb.main],
+  ['https://rpc.hyperliquid-testnet.xyz', 'rpc', W.hype.test], ['https://rpc.hyperliquid.xyz', 'rpc', W.hype.main],
   ['https://mempool.space/signet/api', 'esplora', W.btc.test], ['https://mempool.space/api', 'esplora', W.btc.main],
 ];
 const reply = (body, status = 200, type = 'application/json') => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': type } });

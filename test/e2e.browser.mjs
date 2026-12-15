@@ -108,14 +108,17 @@ function solHandler(net) {
 }
 
 // ---------------- Ethereum: stateful node ----------------
-const CHAIN = { test: 11155111n, main: 1n };
+// one mock node per EVM chain; each checks the chain id signed into every transaction
+const EVMC = { eth: { test: 11155111n, main: 1n }, base: { test: 84532n, main: 8453n }, bnb: { test: 97n, main: 56n }, hype: { test: 998n, main: 999n } };
 const ERC_USDC = { test: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', main: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' };
-const eth = { test: { bal: {}, nonce: {}, tok: {}, allow: {} }, main: { bal: {}, nonce: {}, tok: {}, allow: {} } };
+const BASE_USDC = { test: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', main: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' };
+const evm = Object.fromEntries(Object.keys(EVMC).map((c) => [c, { test: { bal: {}, nonce: {}, tok: {}, allow: {} }, main: { bal: {}, nonce: {}, tok: {}, allow: {} } }]));
+const eth = evm.eth;
 const ROUTER = SW.KYBER_ROUTER.toLowerCase(), NATIVE_E = SW.ETH_NATIVE.toLowerCase();
 const word = (h) => h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const BASE = 1_000_000_000n, TIP = 1_500_000_000n;
-function ethHandler(net) {
-  const st = eth[net], lc = (a) => a.toLowerCase();
+function ethHandler(net, c = 'eth') {
+  const st = evm[c][net], lc = (a) => a.toLowerCase(), CHAIN = { [net]: EVMC[c][net] };
   const tokBal = (t, o) => st.tok[lc(t)]?.[lc(o)] ?? 0n;
   return ({ method, params }) => {
     switch (method) {
@@ -131,6 +134,7 @@ function ethHandler(net) {
           const now = BigInt(Math.floor(Date.now() / 1000));
           return '0x' + [7n, 99_940_000n, now - 60n, now - 60n, 7n].map((w) => w.toString(16).padStart(64, '0')).join('');
         }
+        if (lc(to) === '0x420000000000000000000000000000000000000f') { if (c !== 'base') fail('l1 fee oracle asked on ' + c); return '0x' + (1000n).toString(16).padStart(64, '0'); }
         if (data.startsWith('0x70a08231')) return '0x' + tokBal(to, '0x' + data.slice(34)).toString(16).padStart(64, '0');
         if (data === E.erc20.decimals) return '0x' + '6'.padStart(64, '0');
         if (data === E.erc20.symbol) return '0x' + Buffer.from('MOCK'.padEnd(32, '\0')).toString('hex');
@@ -162,7 +166,7 @@ function ethHandler(net) {
           if (!x || tokBal(tk, from) < x.amount) fail('token transfer would revert');
           st.tok[tk][from] -= x.amount; st.tok[tk][lc(x.to)] = tokBal(tk, x.to) + x.amount;
         } else st.bal[lc(t.to)] = (st.bal[lc(t.to)] ?? 0n) + t.value;
-        seen.eth.push({ net, from: t.from, to: t.to, value: t.value, data: t.data });
+        seen.eth.push({ net, chain: c, from: t.from, to: t.to, value: t.value, data: t.data });
         return t.hash;
       }
       case 'eth_getTransactionReceipt': return { status: '0x1' };
@@ -250,6 +254,8 @@ await ctx.route('https://api.devnet.solana.com/**', rpcRoute(solHandler('test'))
 await ctx.route('https://api.mainnet-beta.solana.com/**', rpcRoute(solHandler('main')));
 await ctx.route('https://ethereum-sepolia-rpc.publicnode.com/**', rpcRoute(ethHandler('test')));
 await ctx.route('https://ethereum-rpc.publicnode.com/**', rpcRoute(ethHandler('main')));
+for (const [c, u] of [['base', 'base-sepolia-rpc.publicnode.com'], ['bnb', 'bsc-testnet-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid-testnet.xyz']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('test', c)));
+for (const [c, u] of [['base', 'base-rpc.publicnode.com'], ['bnb', 'bsc-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid.xyz']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('main', c)));
 await ctx.route('https://mempool.space/signet/api/**', (r) => btcRoute('test', r));
 await ctx.route(/^https:\/\/mempool\.space\/api\//, (r) => btcRoute('main', r));
 // prices: Pyth feed accounts on the mainnet LiteSVM (written fresh on every read), Jupiter for the rest
@@ -281,7 +287,7 @@ await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
   route.fulfill({ json: { swapTransaction: base64.encode(tx), lastValidBlockHeight: 1000 } });
 });
 // KyberSwap (mainnet): ETH <-> USDC at $3000
-await ctx.route('https://aggregator-api.kyberswap.com/ethereum/api/v1/**', async (route) => {
+await ctx.route(/^https:\/\/aggregator-api\.kyberswap\.com\/(ethereum|base|bsc|hyperevm)\/api\/v1\//, async (route) => {
   const u = new URL(route.request().url());
   if (route.request().headers()['x-client-id'] !== 'void-wallet') errors.push('kyber: no client id');
   if (u.pathname.endsWith('/routes')) {
@@ -328,6 +334,7 @@ const me = {
 svm.test.airdrop(me.sol, lamports(2_000_000_000n));
 svm.test.setAccount({ address: S.ataOf(me.sol, USDC.test), data: packTok(USDC.test, me.sol, 25_000_000n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
 Object.assign(eth.test, { bal: { [me.eth0]: 5n * 10n ** 16n }, nonce: { [me.eth0]: 1 }, tok: { [ERC_USDC.test]: { [me.eth0]: 10_000_000n } } });
+evm.base.test.bal[me.eth0] = 2n * 10n ** 16n; // the same exposed key also holds ETH on Base
 btcFund('test', me.btc('test', 0, 0), 40_000, true);
 btcFund('test', me.btc('test', 0, 1), 100_000);
 const NFT_MINT = S.solAddress(C.randomBytes(32)); mints.test.push(NFT_MINT);
@@ -346,6 +353,8 @@ await page.waitForSelector('text=TESTNET · NO VALUE', { timeout: 20000 });
 await page.waitForSelector('text=exposed coins', { timeout: 15000 }); await page.waitForTimeout(600); await shot('home-test');
 const rows = await page.locator('.list .li').allTextContents();
 for (const want of ['SOL', 'ETH', 'BTC', 'USDC']) if (!rows.some((r) => r.includes(want))) fail('missing row ' + want + ': ' + rows.join(' / '));
+if (!rows.some((r) => r.includes('base sepolia · key on-chain') && r.includes('0.02'))) fail('no Base row: ' + rows.join(' / '));
+if (rows.some((r) => r.includes('bnb testnet') || r.includes('hyperevm'))) fail('empty chains should stay hidden');
 if (!rows.some((r) => r.includes('BTC') && r.includes('0.0014'))) fail('btc balance wrong: ' + rows.join(' / '));
 step('home: SOL, ETH, BTC, 2× USDC with balances');
 
@@ -366,7 +375,9 @@ await hold('[data-hold="moveEth"]'); await page.waitForSelector('text=SENT', { t
 if ((eth.test.tok[ERC_USDC.test][me.eth1] ?? 0n) !== 10_000_000n) fail('usdc not moved');
 if (!(eth.test.bal[me.eth1] > 4n * 10n ** 16n)) fail('eth not moved: ' + eth.test.bal[me.eth1]);
 if (eth.test.tok[ERC_USDC.test][me.eth0] !== 0n) fail('usdc left behind');
-step(`shield: USDC + ETH moved off the exposed key (old key left ${eth.test.bal[me.eth0]} wei dust)`);
+if (!(evm.base.test.bal[me.eth1] > 19n * 10n ** 15n)) fail('base eth not moved: ' + evm.base.test.bal[me.eth1]);
+if (!seen.eth.some((x) => x.chain === 'base' && x.to.toLowerCase() === me.eth1)) fail('no base move');
+step(`shield: USDC + ETH moved off the exposed key on Ethereum AND Base (old key left ${eth.test.bal[me.eth0]} / ${evm.base.test.bal[me.eth0]} wei dust)`);
 await click('text=[ HOME ]'); await page.waitForTimeout(800);
 
 // shield: move exposed BTC
@@ -393,6 +404,16 @@ await review('erc20:' + ERC_USDC.test, '0x' + 'ab'.repeat(20), '2.5'); await sho
 await hold('[data-hold="sign"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
 if (eth.test.tok[ERC_USDC.test]['0x' + 'ab'.repeat(20)] !== 2_500_000n) fail('erc20 not received');
 step('USDC (ERC-20) sent');
+await click('text=[ HOME ]'); await page.waitForTimeout(400);
+
+// ETH on Base: same key, chain id 84532 signed in, Base's L1 data fee counted
+await review('base', '0x' + 'cd'.repeat(20), '0.001'); await page.waitForTimeout(300); await shot('review-base');
+if (!(await page.locator('text=base sepolia · chain id 84532').count())) fail('base chain check missing');
+if (!(await page.locator('text=incl. ethereum data fee').count())) fail('base l1 fee missing');
+await hold('[data-hold="sign"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (evm.base.test.bal['0x' + 'cd'.repeat(20)] !== 10n ** 15n || seen.eth.at(-1).chain !== 'base') fail('base send wrong');
+if (eth.test.bal['0x' + 'cd'.repeat(20)]) fail('base send leaked to ethereum');
+step('ETH on Base sent: chain id 84532, L1 data fee included, nothing touched on Ethereum');
 await click('text=[ HOME ]');
 
 // ---------------- burn ----------------
@@ -518,6 +539,7 @@ step('burn: 0.0001 BTC into an OP_RETURN output (signatures verified)');
 // ---------------- mainnet ----------------
 svm.main.airdrop(me.sol, lamports(3_000_000_000n)); // $300 at the mock price
 eth.main.bal[me.eth0] = 5n * 10n ** 16n; // 0.05 ETH = $150
+evm.base.main.bal[me.eth0] = 2n * 10n ** 16n; // 0.02 ETH on Base
 await click('[data-go="settings"]'); await click('[data-go="net"]'); await page.waitForTimeout(300); await shot('net-switch');
 await hold('[data-hold="toMain"]'); await page.waitForSelector('text=tick the box first');
 await page.check('#ack'); await hold('[data-hold="toMain"]');
@@ -571,6 +593,13 @@ if (!(await page.locator('text=approves exactly 5 USDC, not unlimited').count())
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
 if (eth.main.tok[ERC_USDC.main][me.eth0] !== 25_000_000n || eth.main.allow[ERC_USDC.main][me.eth0][ROUTER] !== 0n) fail('usdc → eth swap wrong');
 step('swap USDC → ETH: exact approval, then swap (allowance back to 0)');
+await toHome();
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('[data-act="chain"][data-c="base"]'); await page.waitForSelector('text=kyberswap');
+await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await page.waitForTimeout(300); await shot('swap-review-base');
+if (!(await page.locator('text=kyberswap router').count())) fail('base router not checked');
+await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+if (evm.base.main.tok[BASE_USDC.main]?.[me.eth0] !== 30_000_000n || seen.eth.at(-1).chain !== 'base') fail('base swap: USDC not received on Base');
+step('swap ETH → USDC on Base via kyberswap (30 USDC arrived on Base)');
 
 // ---- send limit off + quick amounts on send ----
 await toHome();

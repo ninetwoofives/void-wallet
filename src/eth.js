@@ -163,5 +163,7 @@ export function ethRpc(url, fetchFn = (...a) => fetch(...a)) {
     receipt: (h) => call('eth_getTransactionReceipt', [h]),
     allowance: async (token, owner, spender) => BigInt((await call('eth_call', [{ to: token, data: erc20.allowance(owner, spender) }, 'latest'])) || '0x0'),
     code: (a) => call('eth_getCode', [a, 'latest']),
+    // OP-stack chains (Base) also charge for posting the tx to Ethereum: ask the chain's fee oracle for the most it can be
+    l1FeeBound: async (size) => BigInt((await call('eth_call', [{ to: '0x420000000000000000000000000000000000000F', data: '0xf1c7a58b' + BigInt(size).toString(16).padStart(64, '0') }, 'latest'])) || '0x0'),
   };
 }
