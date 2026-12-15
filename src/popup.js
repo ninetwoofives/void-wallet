@@ -15,7 +15,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.6.4';
+const VERSION = '0.6.5';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -154,8 +154,8 @@ function decodeText(el) {
   };
   requestAnimationFrame(tick);
 }
-const top = (back, label, size = 28) => `<div class="top"><button type="button" class="lnk" data-go="${back}" aria-label="Back">[ &lt; ]</button><span class="sm">${label}</span>${size ? hole('idle', size) : '<span style="width:28px"></span>'}</div>`;
-const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['nfts', 'NFTS'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
+const top = (back, label, size = 28, backArg) => `<div class="top"><button type="button" class="lnk" data-go="${back}"${backArg != null ? ` data-arg="${esc(backArg)}"` : ''} aria-label="Back">[ &lt; ]</button><span class="sm">${label}</span>${size ? hole('idle', size) : '<span style="width:28px"></span>'}</div>`;
+const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['nfts', 'NFTS'], ['burn', 'BURN'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 const err = (id = 'err') => `<div class="err" id="${id}" role="alert"></div>`;
 const setErr = (msg, id = 'err') => { const e = document.getElementById(id); if (e) e.textContent = msg || ''; };
 
@@ -496,7 +496,7 @@ const SCREENS = {
       ${err()}
       <div class="grow"></div>
       ${isMain() ? `<p class="xs mut" style="margin:0 0 8px">mainnet · ${limitTxt()}</p>` : ''}
-      <div class="row2b"><button class="btn">[ REVIEW ]</button><button type="button" class="btn burnb" data-go="burn" data-arg="${esc(a.id)}" aria-label="Burn instead">[ BURN ]</button></div>
+      <button class="btn">[ REVIEW ]</button>
     </form>`, {
       max() {
         if (a.balance == null) return;
@@ -524,13 +524,42 @@ const SCREENS = {
 
   // Burn: destroy an asset on purpose. Tokens are burned by the token program;
   // coins go where no key can ever spend them.
-  burn(id = 'sol') {
+  async burn() {
+    const coins = B.assets.filter((x) => x.balance != null && x.balance > 0n);
+    const draw = (nfts, loading) => {
+      const coinRows = coins.map((a) => `<button type="button" class="li btnrow" data-go="burncoin" data-arg="${esc(a.id)}"><span class="k">${esc(a.sym)}</span><span class="v mut">${a.chain === 'sol' && a.kind === 'spl' ? 'true burn' : a.chain === 'sol' ? 'incinerator' : a.chain === 'eth' ? '0x…dEaD' : 'OP_RETURN'}</span><span>${hideBal ? '•••' : fmtA(a, a.balance)}</span></button>`).join('');
+      const nftRows = nfts.map((x, i) => `<button type="button" class="li btnrow" data-act="nft" data-i="${i}"><span class="k">${esc(nftName(x).slice(0, 16))}</span><span class="v mut">${x.chain === 'sol' ? 'solana nft' : 'ethereum nft'}</span><span>1</span></button>`).join('');
+      render(`<div class="scr">
+        <div class="top"><span class="mini">BURN <span class="xs mut" style="font-weight:400">${N().label}</span></span>${hole('collapse', 28)}</div>
+        <p class="xs mut" style="margin:6px 0 14px">pick what to destroy. burned is gone for good.</p>
+        <div class="sec">COINS &amp; TOKENS</div>
+        <div class="list">${coinRows || '<p class="xs mut" style="margin:6px 0">nothing to burn.</p>'}</div>
+        <div class="sec" style="margin-top:16px">NFTS</div>
+        <div class="list">${loading ? '<p class="xs mut" style="margin:6px 0">loading…</p>' : nftRows || '<p class="xs mut" style="margin:6px 0">no nfts.</p>'}</div>
+        ${err()}
+      </div>${nav('burn')}`, {
+        async nft(el) {
+          const x = nfts[+el.dataset.i]; if (!x) return;
+          setHole('scan');
+          try { const p = await plan(nftAsset(x, nftName(x)), burnTarget(x), 1n, false, true); p.back = 'burn'; go('review', p); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
+        },
+      });
+    };
+    if (!B.at) { draw([], true); await refresh(); if (screen !== 'burn') return; return go('burn'); }
+    const fresh = NFTS.net === net() && NFTS.at;
+    draw(fresh ? NFTS.list.filter((x) => x.sendable) : [], !fresh);
+    if (fresh) return;
+    const st = await loadNfts(); if (screen !== 'burn') return;
+    draw(st.list.filter((x) => x.sendable));
+  },
+
+  burncoin(id = 'sol') {
     const list = B.assets.filter((x) => x.balance != null && x.balance > 0n);
     const a = assetById(id) || list[0] || assetById('sol');
     const where = burnWhere(a);
     let max = false;
     render(`<form class="scr" data-form="burn" autocomplete="off">
-      ${top('send', 'BURN · ' + N().label)}
+      ${top('burn', 'BURN · ' + N().label)}
       <label class="f" for="as">ASSET</label>
       <select class="in" id="as">${(list.length ? list : [a]).map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.sym)} · ${N()[x.chain].name}${x.kind !== 'native' ? ' token' : ''}</option>`).join('')}</select>
       <label class="f" for="amt" style="display:flex;justify-content:space-between"><span>AMOUNT · ${esc(a.sym)}</span><button type="button" class="lnk" data-act="max">bal ${a.balance == null ? '…' : fmtA(a, a.balance)} [ all ]</button></label>
@@ -549,11 +578,11 @@ const SCREENS = {
         if (a.balance == null) return bad('balance not loaded yet');
         if (!max && amount > a.balance) return bad('more than your balance');
         setHole('scan');
-        try { const p = await plan(a, burnTarget(a), amount, max && a.kind === 'native', true); p.back = 'burn'; go('review', p); } catch (e) { bad(e.message.slice(0, 140)); }
+        try { const p = await plan(a, burnTarget(a), amount, max && a.kind === 'native', true); p.back = 'burncoin'; p.backArg = a.id; go('review', p); } catch (e) { bad(e.message.slice(0, 140)); }
       },
     });
     function bad(m) { setHole('glitch'); setErr(m); }
-    $('#as').addEventListener('change', (e) => go('burn', e.target.value));
+    $('#as').addEventListener('change', (e) => go('burncoin', e.target.value));
     $('#amt').addEventListener('input', () => { max = false; });
   },
 
@@ -1000,10 +1029,17 @@ function burnWhere(a) {
   if (a.chain === 'eth') return ['0x…dEaD', 'an address no one holds the key to.'];
   return ['OP_RETURN', 'an output bitcoin can never spend. provable on-chain.'];
 }
+function nftAsset(x, name) {
+  const sym = (name || 'NFT').slice(0, 16);
+  return x.chain === 'sol'
+    ? { id: x.id, chain: 'sol', kind: 'spl', sym, decimals: 0, balance: 1n, mint: x.mint, program: x.program, nft: true }
+    : { id: x.id, chain: 'eth', kind: 'erc721', sym, decimals: 0, balance: 1n, contract: E.checksum(x.contract), tokenId: x.tokenId, nft: true };
+}
+
 function burnReview(p) {
-  const nft = p.asset.nft, back = nft ? 'nfts' : 'burn';
+  const back = p.back || 'burn';
   render(`<div class="scr">
-    ${top(back, 'BURN · ' + N().label, 0)}
+    ${top(back, 'BURN · ' + N().label, 0, p.backArg)}
     <div style="margin-top:2px">${hole('collapse', 104)}</div>
     <div style="text-align:center;margin-top:4px"><div style="font-size:24px;font-weight:500">${fmtA(p.asset, p.amount)} ${esc(p.asset.sym)}</div>
     <div class="xs mut" style="margin-top:2px">→ ${esc(burnWhere(p.asset)[0])} · fee ${fmtC(p.asset.chain, p.fee)} ${FEE_SYM[p.asset.chain]}${p.usd != null ? ' · ≈ ' + usd(p.usd) : ''}</div></div>
@@ -1019,7 +1055,7 @@ function burnReview(p) {
       try {
         const id = await broadcast(p);
         addLog({ kind: 'burn', chain: p.asset.chain, amount: fmtA(p.asset, p.amount), sym: p.asset.sym, id });
-        B.at = null; if (p.asset.chain === 'btc') B.btcAt = null; if (nft) NFTS.at = 0;
+        B.at = null; if (p.asset.chain === 'btc') B.btcAt = null; if (p.asset.nft) NFTS.at = 0;
         go('sent', { chain: p.asset.chain, id, burn: true });
       } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
     },
@@ -1731,24 +1767,13 @@ Object.assign(SCREENS, {
       ${x.sendable ? `<label class="f" for="to">SEND TO</label><input class="in" id="to" spellcheck="false" placeholder="${x.chain === 'sol' ? 'solana address' : '0x…'}">` : `<p class="xs red" style="margin:16px 0 0;text-align:center">${esc(x.why)} nft · sending it isn't supported yet</p>`}
       ${err()}
       <div class="grow"></div>
-      ${x.sendable ? `<div class="row2b"><button class="btn">[ REVIEW ]</button><button type="button" class="btn burnb" data-act="burnNft">[ BURN ]</button></div>` : ''}
+      ${x.sendable ? '<button class="btn">[ REVIEW ]</button>' : ''}
     </form>`, {
-      async burnNft() {
-        const sym = (name || 'NFT').slice(0, 16);
-        const asset = x.chain === 'sol'
-          ? { id: x.id, chain: 'sol', kind: 'spl', sym, decimals: 0, balance: 1n, mint: x.mint, program: x.program, nft: true }
-          : { id: x.id, chain: 'eth', kind: 'erc721', sym, decimals: 0, balance: 1n, contract: E.checksum(x.contract), tokenId: x.tokenId, nft: true };
-        setHole('scan');
-        try { go('review', await plan(asset, burnTarget(asset), 1n, false, true)); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
-      },
       async submit() {
         const to = $('#to').value.trim();
         if (!(x.chain === 'sol' ? S.validSolAddress(to) : E.validEthAddress(to))) { setHole('glitch'); return setErr('not a valid address'); }
         if (to.toLowerCase() === W[x.chain].toLowerCase()) { setHole('glitch'); return setErr('that\'s you'); }
-        const sym = (name || 'NFT').slice(0, 16);
-        const asset = x.chain === 'sol'
-          ? { id: x.id, chain: 'sol', kind: 'spl', sym, decimals: 0, balance: 1n, mint: x.mint, program: x.program, nft: true }
-          : { id: x.id, chain: 'eth', kind: 'erc721', sym, decimals: 0, balance: 1n, contract: E.checksum(x.contract), tokenId: x.tokenId, nft: true };
+        const asset = nftAsset(x, name);
         setHole('scan');
         try { const p = await plan(asset, to, 1n, false); p.back = 'nfts'; go('review', p); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
       },

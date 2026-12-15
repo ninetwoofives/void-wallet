@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Void Wallet",
   "short_name": "Void",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Quantum-ready wallet for Solana, Ethereum and Bitcoin. Tokens, NFTs, swaps and website connection, with an approval for every signature.",
   "action": {
     "default_popup": "popup.html",
