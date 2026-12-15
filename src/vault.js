@@ -14,16 +14,16 @@ import * as W from './wots.js';
 import { PROGRAM, compileMessage, ix, onCurve, ataOf, readShortvec } from './sol.js';
 export { vaultMaster } from './wots.js';
 
-export const VAULT_LEN = 612;
+export const VAULT_LEN = 694;
 export const VK = W.PUBLIC_KEY_LEN, SIG = W.SIGNATURE_LEN;
-export const MAX_LIMITS = 4, MAX_PENDING = 3, DAY = 86400;
+export const MAX_LIMITS = 4, MAX_PENDING = 4, DAY = 86400;
 export const FEE_RESERVE = 10_000_000n; // keep 0.01 SOL outside for fees
 export const SOL_MINT = PROGRAM.system;  // 32 zero bytes: "SOL" in limits
 const ZERO = new Uint8Array(32);
 const OFF = { BUMP: 1, ID: 2, VK: 34, SEQ: 75, HAS_REC: 83, RVK: 84, RSEQ: 125, DELAY: 133, NLIM: 141, LIMITS: 142, PENDING: 366 };
 export const ERR = {
   1: 'signature rejected', 4: 'not enough in the vault', 5: 'wrong vault address', 7: 'over today\'s instant amount',
-  8: 'three requests already waiting', 9: 'still time-locked', 10: 'wrong destination', 11: 'this vault has no recovery code',
+  8: 'four payouts already waiting', 9: 'still time-locked', 10: 'wrong destination', 11: 'this vault has no recovery code',
   12: 'not a vault token account', 13: 'that request is gone', 14: 'bad vault settings',
 };
 
@@ -107,8 +107,9 @@ export const vix = {
     keys: [k(payer, true, true), k(vault, false, true), k(PROGRAM.system, false, false)], data: concatBytes(Uint8Array.of(0), vk0, Uint8Array.of(bump), settings) }),
   spend: (program, vault, dest, mode, amount, next, sig, token) => ({ programId: program,
     keys: [k(vault, false, true), k(dest, false, true), ...tokenKeys(token)], data: concatBytes(Uint8Array.of(1, mode), u64le(amount), next, sig) }),
+  // tokens pay out here with TransferChecked: needs the mint (works for transfer-fee tokens)
   execute: (program, vault, dest, slot, token) => ({ programId: program,
-    keys: [k(vault, false, true), k(dest, false, true), ...tokenKeys(token)], data: Uint8Array.of(2, slot) }),
+    keys: [k(vault, false, true), k(dest, false, true), ...(token ? [k(token.account, false, true), k(token.mint, false, false), k(token.program, false, false)] : [])], data: Uint8Array.of(2, slot) }),
   cancel: (program, vault, slot, next, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(3, slot), next, sig) }),
   recover: (program, vault, action, newVk, nextRvk, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(4, action), newVk, nextRvk, sig) }),
 };
@@ -153,7 +154,11 @@ export function signMain(master, program, vault, seq, m) {
   return { next, sig: W.signOnce(mainKey(master, seq), digest), digest };
 }
 
-/** mode 0 = instant, 1 = time-locked request. token: vaultToken(...) or null. dest: wallet (SOL) or token account. */
+/**
+ * mode 0 = instant, 1 = time-locked request. token: vaultToken(...) or null. dest: wallet (SOL) or token account.
+ * SOL pays out in this transaction. Tokens are recorded as a payout (ready now
+ * for instant) and paid by executeTx: see readySlot.
+ */
 export function spendTx({ payer, payerPriv, program, vault, master, seq, mode, dest, amount, token = null, blockhash, cuPrice = 0n, pre = [] }) {
   const m = { kind: 'spend', mode, dest, src: token ? token.account : null, amount: BigInt(amount) };
   const { next, sig } = signMain(master, program, vault, seq, m);
@@ -166,6 +171,8 @@ export function cancelTx({ payer, payerPriv, program, vault, master, seq, slot, 
   const { next, sig } = signMain(master, program, vault, seq, { kind: 'cancel', slot });
   return { ...build(payer, payerPriv, [vix.cancel(program, vault, slot, next, sig)], blockhash), intent: { seq: String(seq), kind: 'cancel', slot } };
 }
+/** The payout slot a token spend just filled: same dest, source and amount, ready by `now`. */
+export const readySlot = (p, m, now) => p.pending.find((x) => x.dest === m.dest && x.src === m.src && x.amount === BigInt(m.amount) && x.ready <= now)?.slot ?? null;
 export function executeTx({ payer, payerPriv, program, vault, dest, slot, token = null, blockhash }) {
   return build(payer, payerPriv, [vix.execute(program, vault, dest, slot, token)], blockhash);
 }

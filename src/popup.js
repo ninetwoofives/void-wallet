@@ -3,7 +3,8 @@ import * as C from './core.js';
 import * as S from './sol.js';
 import * as E from './eth.js';
 import * as Bt from './btc.js';
-import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, PRICE_URL, LIMITS } from './net.js';
+import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, LIMITS } from './net.js';
+import * as PY from './pyth.js';
 import * as NFT from './nft.js';
 import * as SW from './swap.js';
 import * as QV from './vault.js';
@@ -13,7 +14,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, eth: NETS[net].eth.rpc, btc: NETS[net].btc.api });
@@ -793,14 +794,20 @@ function exposure() {
   return { ethExposed, ethFix, btcExposed, btcFix, score, fixes: [ethFix && 'eth', btcFix && 'btc'].filter(Boolean) };
 }
 
+// Prices (mainnet only): Pyth's on-chain feeds, read through your own Solana
+// node; Solana tokens Pyth has no fresh feed for fall back to Jupiter's price.
+// A coin with neither stays unpriced, and the send limit then blocks it.
 async function prices() {
-  const ids = new Set(Object.values(NATIVE).map((x) => x.cg));
-  Object.values(KNOWN_SPL[net()]).forEach((x) => ids.add(x.cg)); KNOWN_ERC20[net()].forEach((x) => ids.add(x.cg));
-  const r = await fetch(PRICE_URL([...ids]));
-  if (!r.ok) throw new Error('prices ' + r.status);
-  const j = await r.json();
-  return Object.fromEntries(Object.entries(j).map(([k, v]) => [k, v.usd]));
+  const px = await PY.prices(R.sol());
+  const spl = KNOWN_SPL[net()], missing = Object.keys(spl).filter((m) => px[spl[m].cg] == null);
+  if (missing.length) {
+    const j = await fetch(JUP_PRICE + missing.join(',')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    for (const m of missing) { const v = j?.[m]?.usdPrice; if (typeof v === 'number' && v > 0) px[spl[m].cg] = v; }
+  }
+  if (px.solana == null) throw new Error('no SOL price');
+  return px;
 }
+const JUP_PRICE = 'https://lite-api.jup.ag/price/v3?ids=';
 
 async function refresh(force) {
   if (!W || (B.loading && !force)) return;
@@ -1296,7 +1303,7 @@ function swapList(chain, extra) {
     for (const [m, k] of Object.entries(KNOWN_SPL[n])) if (m !== SW.WSOL) list.push({ id: 'spl:' + m, sym: k.sym, mint: m, decimals: k.decimals, cg: k.cg });
     for (const a of B.assets) if (a.kind === 'spl' && a.mint !== SW.WSOL && !list.some((x) => x.id === a.id)) list.push({ id: a.id, sym: a.sym, mint: a.mint, decimals: a.decimals, cg: a.cg, unknown: a.unknown });
     if (extra && extra.mint !== SW.WSOL && !list.some((x) => x.mint === extra.mint)) list.push({ id: 'spl:' + extra.mint, sym: extra.sym, mint: extra.mint, decimals: extra.decimals, unknown: !extra.verified, px: extra.price });
-    if (extra) for (const x of list) if (x.mint === extra.mint && x.px == null && !x.cg) x.px = extra.price; // market price for tokens coingecko doesn't list
+    if (extra) for (const x of list) if (x.mint === extra.mint && x.px == null && !x.cg) x.px = extra.price; // market price for tokens without a price feed
     return list.map((x) => ({ ...x, chain, balance: bal(x.id) }));
   }
   const list = [{ id: 'eth', sym: 'ETH', addr: SW.ETH_NATIVE, decimals: 18, cg: 'ethereum' }];
@@ -2071,7 +2078,7 @@ Object.assign(SCREENS, {
         if (amount > asset.balance) return setErr('more than the vault holds');
         if (to === st.address) return setErr("that's the vault");
         const mode = resend ? resend.mode : amount > left ? 1 : 0;
-        if (mode === 1 && st.p.pending.length >= QV.MAX_PENDING && !resend) return setErr('three requests already waiting');
+        if ((mode === 1 || asset.token) && st.p.pending.length >= QV.MAX_PENDING && !resend) return setErr('four payouts already waiting');
         const rpc = R.sol();
         try {
           if (isMain() && to !== W.sol && mode === 0) {
@@ -2091,6 +2098,15 @@ Object.assign(SCREENS, {
           if (resend && !QV.sameMessage(resend, m)) throw new Error('only the signed send can go out');
           setDoor('spin', 'SIGNING');
           const t = await qvSendMain(m, asset.token);
+          if (mode === 0 && asset.token) {
+            // tokens: the signed spend recorded the payout; this releases it (TransferChecked, so fee tokens work)
+            setDoor('spin', 'RELEASING');
+            const [acct] = await rpc.multi([st.address]);
+            const slot = QV.readySlot(QV.parseVault(acct, st.prog), m, nowS() + 120);
+            if (slot == null) throw new Error('payout recorded · release it from the vault screen');
+            const e = QV.executeTx({ payer: W.sol, payerPriv: W.solPriv, program: st.prog, vault: st.address, dest, slot, token: asset.token, blockhash: await rpc.blockhash() });
+            await simulateOrThrow(e.tx); await rpc.send(e.tx); await confirmSol(e.signature);
+          }
           if (mode === 1) {
             await setDoor('lock', 'TIME-LOCKED');
             addLog({ kind: 'vault request', chain: 'sol', amount: fmtA(asset, amount), sym: asset.sym, to, id: t.signature });

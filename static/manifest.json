@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Void Wallet",
   "short_name": "Void",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Quantum-ready wallet for Solana, Ethereum and Bitcoin. Tokens, NFTs, swaps and website connection, with an approval for every signature.",
   "action": {
     "default_popup": "popup.html",
@@ -33,7 +33,6 @@
     "https://ethereum-sepolia-rpc.publicnode.com/*",
     "https://ethereum-rpc.publicnode.com/*",
     "https://mempool.space/*",
-    "https://api.coingecko.com/*",
     "https://lite-api.jup.ag/*",
     "https://api.jup.ag/*",
     "https://aggregator-api.kyberswap.com/*"

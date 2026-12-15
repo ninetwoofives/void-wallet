@@ -126,26 +126,72 @@ test('big withdrawals wait 24h and can be cancelled', { skip }, () => {
   p = t.read(); assert.equal(p.pending.length, 0); assert.equal(p.seq, 3n);
   t.warp(86400);
   assert.throws(() => t.send(exec()), /custom program error: 0xd/);
-  // only three requests can wait at once
-  for (let i = 0; i < 3; i++) t.send(QV.spendTx({ ...t.base, seq: 3n + BigInt(i), mode: 1, dest: bob, amount: 1000n + BigInt(i), blockhash: t.bh() }));
-  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 6n, mode: 1, dest: bob, amount: 1000n, blockhash: t.bh() })), /custom program error: 0x8/);
+  // only four payouts can wait at once
+  for (let i = 0; i < 4; i++) t.send(QV.spendTx({ ...t.base, seq: 3n + BigInt(i), mode: 1, dest: bob, amount: 1000n + BigInt(i), blockhash: t.bh() }));
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 7n, mode: 1, dest: bob, amount: 1000n, blockhash: t.bh() })), /custom program error: 0x8/);
 });
 
-test('tokens: instant within limit, request above it, other mints only by request', { skip }, () => {
+test('tokens: instant within limit (record + release), request above it, foreign accounts refused', { skip }, () => {
   const t = setup();
   const bob = who(5), bobUsdc = t.tokenAcct(bob);
-  const r = t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: bobUsdc, amount: 60_000_000n, token: t.tok, blockhash: t.bh() }));
-  console.log('# instant token compute units', r.computeUnitsConsumed(), 'tx bytes', QV.spendTx({ ...t.base, seq: 1n, mode: 0, dest: bobUsdc, amount: 1n, token: t.tok, blockhash: t.bh() }).tx.length);
-  assert.equal(t.tokBal(bobUsdc), 60_000_000n); assert.equal(t.tokBal(t.tok.account), 440_000_000n);
+  const exec = (slot) => QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: bobUsdc, slot, token: t.tok, blockhash: t.bh() });
+  const sp = QV.spendTx({ ...t.base, seq: 0n, mode: 0, dest: bobUsdc, amount: 60_000_000n, token: t.tok, blockhash: t.bh() });
+  console.log('# token spend tx bytes', sp.tx.length);
+  t.send(sp);
+  let p = t.read();
+  const slot = QV.readySlot(p, sp.intent, t.now());
+  assert.equal(slot, 0); assert.equal(t.tokBal(bobUsdc), 0n);
+  const r = t.send(exec(slot));
+  console.log('# token release compute units', r.computeUnitsConsumed());
+  assert.equal(t.tokBal(bobUsdc), 60_000_000n); assert.equal(t.tokBal(t.tok.account), 440_000_000n); assert.equal(t.read().pending.length, 0);
   assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 0, dest: bobUsdc, amount: 50_000_000n, token: t.tok, blockhash: t.bh() })), /custom program error: 0x7/);
   t.send(QV.spendTx({ ...t.base, seq: 1n, mode: 1, dest: bobUsdc, amount: 300_000_000n, token: t.tok, blockhash: t.bh() }));
-  const p = t.read(); assert.equal(p.pending[0].token, true); assert.equal(p.pending[0].src, t.tok.account);
+  p = t.read(); assert.equal(p.pending[0].token, true); assert.equal(p.pending[0].src, t.tok.account);
+  assert.throws(() => t.send(exec(0)), /custom program error: 0x9/);
   t.warp(86401);
-  t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: bobUsdc, slot: 0, token: t.tok, blockhash: t.bh() }));
+  // a mint that doesn't match the vault's token account is refused
+  const wrongMint = QV.vix.execute(PROG, t.vault, bobUsdc, 0, { ...t.tok, mint: S.PROGRAM.token });
+  assert.throws(() => t.send(QV.signAll(S.compileMessage(t.payer, [wrongMint], t.bh()), { [t.payer]: t.payerPriv })), /failed/);
+  t.send(exec(0));
   assert.equal(t.tokBal(bobUsdc), 360_000_000n);
   // a token account that is not the vault's is refused
   const fake = { account: bobUsdc, program: S.PROGRAM.token, mint: USDC };
   assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 2n, mode: 0, dest: who(7), amount: 1n, token: fake, blockhash: t.bh() })), /custom program error: 0xc/);
+});
+
+test('Token-2022 with a transfer fee pays out of the vault', { skip }, () => {
+  const t = setup();
+  const T22 = S.PROGRAM.token2022;
+  const authPriv = new Uint8Array(32).fill(21), auth = S.solAddress(authPriv);
+  const mintPriv = new Uint8Array(32).fill(22), mint = S.solAddress(mintPriv);
+  t.vm.airdrop(auth, lamports(SOL));
+  const u16 = (v) => Uint8Array.of(v & 255, v >> 8);
+  const u64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); return b; };
+  const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+  const key = (pubkey, isSigner, isWritable) => ({ pubkey, isSigner, isWritable });
+  const SPACE = 278n; // mint + TransferFeeConfig
+  const rent = BigInt(t.vm.minimumBalanceForRentExemption(SPACE));
+  const ixs = [
+    { programId: S.PROGRAM.system, keys: [key(auth, true, true), key(mint, true, true)], data: cat(Uint8Array.of(0, 0, 0, 0), u64(rent), u64(SPACE), base58.decode(T22)) },
+    // InitializeTransferFeeConfig: 1% fee, max 1,000,000
+    { programId: T22, keys: [key(mint, false, true)], data: cat(Uint8Array.of(26, 0, 1), base58.decode(auth), Uint8Array.of(1), base58.decode(auth), u16(100), u64(1_000_000n)) },
+    // InitializeMint2: 6 decimals, no freeze authority
+    { programId: T22, keys: [key(mint, false, true)], data: cat(Uint8Array.of(20, 6), base58.decode(auth), Uint8Array.of(0)) },
+  ];
+  t.send(QV.signAll(S.compileMessage(auth, ixs, t.bh()), { [auth]: authPriv, [mint]: mintPriv }));
+  const tok = QV.vaultToken(t.vault, mint, T22), bob = who(5), bobAta = S.ataOf(bob, mint, T22);
+  t.send(QV.signAll(S.compileMessage(auth, [
+    S.ix.createAtaIdempotent(auth, tok.account, t.vault, mint, T22),
+    S.ix.createAtaIdempotent(auth, bobAta, bob, mint, T22),
+    { programId: T22, keys: [key(mint, false, true), key(tok.account, false, true), key(auth, true, false)], data: cat(Uint8Array.of(14), u64(100_000_000n), Uint8Array.of(6)) }, // MintToChecked
+  ], t.bh()), { [auth]: authPriv }));
+  assert.equal(t.tokBal(tok.account), 100_000_000n);
+  // no instant limit for this mint: a request, then release after the lock
+  t.send(QV.spendTx({ ...t.base, seq: 0n, mode: 1, dest: bobAta, amount: 10_000_000n, token: tok, blockhash: t.bh() }));
+  t.warp(86401);
+  t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: bobAta, slot: 0, token: tok, blockhash: t.bh() }));
+  assert.equal(t.tokBal(tok.account), 90_000_000n);
+  assert.equal(t.tokBal(bobAta), 9_900_000n); // 1% fee withheld
 });
 
 test('recovery code cancels a thief and hands the vault to a new phrase', { skip }, () => {

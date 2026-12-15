@@ -18,9 +18,12 @@ a **time lock** (up to 30 days) for everything above it, and an optional
 - **create** `[0][key 41][bump][has_rec][recovery key 41][delay i64][n][n × (mint 32, daily u64)]`
 - **spend** `[1][mode][amount 8][next key 41][signature 849]` – accounts: vault,
   destination, then for tokens the vault's token account and token program.
-  Mode 0 pays out at once within today's allowance; mode 1 files a request
-  (3 slots) that pays after the time lock.
-- **execute** `[2][slot]` – anyone, once a request is ready.
+  Mode 0 is within today's allowance: SOL pays out at once, a token payout is
+  recorded ready now. Mode 1 records a payout that is ready after the time lock.
+  4 payout slots.
+- **execute** `[2][slot]` – anyone, once a payout is ready. For tokens: vault
+  token account, mint, token program, then any transfer-hook accounts. Pays
+  with TransferChecked, so Token-2022 transfer-fee tokens work.
 - **cancel** `[3][slot][next key 41][signature 849]` – the main key drops a request.
 - **recover** `[4][action][new key 41][next recovery key 41][signature 849]` –
   the recovery key cancels every request (action 0) and can also hand the
@@ -31,9 +34,10 @@ Custom errors: 1 bad signature, 4 not enough, 5 wrong vault address,
 10 wrong destination, 11 no recovery key, 12 not a vault token account,
 13 empty slot, 14 bad settings.
 
-Limits: token payouts use the classic Transfer instruction, so Token-2022
-mints with transfer fees or hooks won't pay out. A token spend uses the
-whole transaction size, so it carries no priority fee.
+Why two steps for tokens: the 849-byte signature leaves no room in one
+transaction for the mint account that TransferChecked needs. A token spend
+fills the transaction, so it carries no priority fee. Transfer-hook tokens
+need extra accounts the wallet doesn't look up yet.
 
 ## Deploy (devnet first)
 
