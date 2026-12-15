@@ -19,6 +19,7 @@ import * as E from '../src/eth.js';
 import * as Bt from '../src/btc.js';
 import * as NFT from '../src/nft.js';
 import * as SW from '../src/swap.js';
+import * as QV from '../src/vault.js';
 import { verifyMessage, verifyTypedData } from 'ethers';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { concatBytes } from '@noble/hashes/utils.js';
@@ -35,6 +36,8 @@ const fail = (m) => { throw new Error(m); };
 const USDC = { test: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', main: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' };
 const GEN = { test: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', main: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' };
 const svm = { test: new LiteSVM().withDefaultPrograms(), main: new LiteSVM().withDefaultPrograms() };
+const VAULT_PROG = base58.encode(new Uint8Array(32).fill(88));
+svm.test.addProgramFromFile(VAULT_PROG, new URL('../program/dist/void_vault.so', import.meta.url).pathname);
 const mints = { test: [USDC.test], main: [USDC.main] };
 function packMint(decimals) { const d = new Uint8Array(82); new DataView(d.buffer).setBigUint64(36, 10n ** 15n, true); d[44] = decimals; d[45] = 1; return d; }
 function packTok(mint, owner, amount) { const d = new Uint8Array(165), v = new DataView(d.buffer); d.set(base58.decode(mint), 0); d.set(base58.decode(owner), 32); v.setBigUint64(64, amount, true); d[108] = 1; return d; }
@@ -48,7 +51,9 @@ function solHandler(net) {
       case 'getGenesisHash': return GEN[net];
       case 'getBalance': return { context: { slot: 1 }, value: Number(vm.getBalance(params[0]) ?? 0n) };
       case 'getLatestBlockhash': return { context: { slot: 1 }, value: { blockhash: vm.latestBlockhash(), lastValidBlockHeight: 1000 } };
-      case 'getAccountInfo': { const a = vm.getAccount(params[0]); return { context: { slot: 1 }, value: a.exists ? { owner: a.programAddress, lamports: Number(a.lamports), data: ['', 'base64'], executable: false } : null }; }
+      case 'getAccountInfo': { const a = vm.getAccount(params[0]); return { context: { slot: 1 }, value: a.exists ? { owner: a.programAddress, lamports: Number(a.lamports), data: ['', 'base64'], executable: !!a.executable } : null }; }
+      case 'getMinimumBalanceForRentExemption': return Number(vm.minimumBalanceForRentExemption(BigInt(params[0])));
+      case 'getSignaturesForAddress': return [];
       case 'getRecentPrioritizationFees': return [{ slot: 1, prioritizationFee: 0 }, { slot: 2, prioritizationFee: 1000 }, { slot: 3, prioritizationFee: 2000 }];
       case 'getTokenAccountsByOwner': {
         const owner = params[0], prog = params[1].programId;
@@ -368,6 +373,45 @@ if (eth.test.tok[ERC_USDC.test]['0x' + 'ab'.repeat(20)] !== 2_500_000n) fail('er
 step('USDC (ERC-20) sent');
 await click('text=[ HOME ]');
 
+// ---------------- quantum vault (devnet, real compiled program) ----------------
+{
+  const vm = svm.test, master = QV.vaultMaster(seed);
+  const v = (n) => QV.vaultAt(master, n);
+  const lam = (a) => { const x = vm.getAccount(a); return x.exists ? BigInt(x.lamports) : 0n; };
+  const rent = BigInt(vm.minimumBalanceForRentExemption(BigInt(QV.VAULT_LEN)));
+  await click('[data-go="qvault"]'); await page.waitForSelector('text=vault not set up'); await page.waitForTimeout(300); await shot('vault-none');
+  await click('[data-go="qvcfg"]'); await page.fill('#pid', VAULT_PROG); await shot('vault-cfg'); await click('text=[ SAVE ]');
+  await page.waitForSelector('text=NO VAULT YET', { timeout: 15000 }); await page.waitForTimeout(500); await shot('vault-empty');
+  await click('text=[ OPEN + DEPOSIT ]'); await page.fill('#amt', '0.5'); await shot('vault-deposit');
+  await hold('[data-hold="seal"]');
+  await page.waitForSelector('.vd.s-open', { timeout: 30000 }); await page.waitForTimeout(500); await shot('vault-open-in');
+  await page.waitForSelector('text=ONE-TIME KEY UNUSED', { timeout: 20000 }); await page.waitForTimeout(400); await shot('vault-sealed');
+  if (lam(v(0).address) !== rent + 500_000_000n) fail('vault 0 balance ' + lam(v(0).address));
+  step('vault: program address checked, vault #0 opened + 0.5 SOL sealed behind a one-time key');
+
+  const bob = S.solAddress(C.randomBytes(32));
+  await click('[data-go="qvOut"]'); await page.fill('#to', bob); await page.fill('#amt', '0.2'); await shot('vault-withdraw');
+  await hold('[data-hold="open"]');
+  await page.waitForSelector('.vd.moving', { timeout: 20000 }); await page.waitForTimeout(3600); await shot('vault-opening');
+  await page.waitForSelector('text=VAULT #1 · ONE-TIME KEY UNUSED', { timeout: 30000 }); await page.waitForTimeout(400); await shot('vault-after');
+  if (lam(bob) !== 200_000_000n) fail('bob got ' + lam(bob));
+  if (lam(v(1).address) !== rent + 300_000_000n) fail('vault 1 holds ' + lam(v(1).address));
+  const p0 = QV.parseVault({ ...vm.getAccount(v(0).address), lamports: lam(v(0).address), owner: vm.getAccount(v(0).address).programAddress, data: Uint8Array.from(vm.getAccount(v(0).address).data) }, VAULT_PROG);
+  if (p0.state !== 'spent' || p0.next !== v(1).address) fail('vault 0 not tombstoned');
+  step('vault: 0.2 SOL withdrawn with a one-time signature verified on-chain; 0.3 SOL change sealed in vault #1, #0 retired');
+
+  vm.airdrop(v(0).address, lamports(100_000_000n));
+  await click('[data-act="refresh"]'); await page.waitForSelector('text=[sweep]', { timeout: 15000 }); await shot('vault-stray');
+  await click('text=[sweep]'); await page.waitForSelector('text=ONE-TIME KEY UNUSED', { timeout: 20000 });
+  await page.waitForFunction(() => !document.body.innerText.includes('[sweep]'), null, { timeout: 15000 });
+  if (lam(v(1).address) !== rent + 400_000_000n) fail('stray not forwarded: ' + lam(v(1).address));
+  step('vault: 0.1 SOL sent to the retired vault forwarded down the chain');
+
+  await click('[data-go="swap"]'); await click('[data-go="xchain"]'); await page.waitForSelector('text=swaps stay on one chain'); await shot('xchain');
+  await click('text=[ GOT IT ]'); await click('[data-go="home"]'); await page.waitForTimeout(300);
+  step('swap screen explains why there are no cross-chain swaps');
+}
+
 // ---------------- mainnet ----------------
 svm.main.airdrop(me.sol, lamports(3_000_000_000n)); // $300 at the mock price
 eth.main.bal[me.eth0] = 5n * 10n ** 16n; // 0.05 ETH = $150
@@ -467,7 +511,7 @@ const approval = async (run, act, name) => {
 };
 const yes = async (w) => w.click('[data-act="yes"]');
 const holdYes = async (w) => hold('[data-hold="yes"]', w);
-const no = async (w) => w.click('[data-act="no"]');
+const no = async (w) => w.click('[data-act="no"]').catch((e) => { if (!/closed/.test(e.message)) throw e; }); // reject closes the window mid-click
 const meEth = me.eth1; // the shield moved ETH to index 1
 let r = await approval(() => dapp.evaluate(() => window.ethereum.request({ method: 'eth_requestAccounts' })), yes, 'connect-eth');
 if (r.res[0] !== meEth || !r.text.includes('dapp.test')) fail('eth connect: ' + JSON.stringify(r.res));
