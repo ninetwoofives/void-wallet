@@ -397,19 +397,21 @@ await click('text=[ HOME ]');
 
 // ---------------- burn ----------------
 const burn = async (asset, amount, name) => {
-  await click('[data-go="send"]'); await page.waitForSelector('#as'); await click('[data-go="burn"]'); await page.waitForSelector('text=[ REVIEW BURN ]');
-  await page.selectOption('#as', asset); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
+  await click('nav [data-go="burn"]'); await page.waitForSelector('text=COINS & TOKENS'); await shot('burn-tab');
+  await click(`[data-go="burncoin"][data-arg="${asset}"]`); await page.waitForSelector('text=[ REVIEW BURN ]');
+  if (await page.locator('#as').inputValue() !== asset) fail('burn tab opened the wrong asset'); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
   await page.fill('#amt', amount); await shot('burn-' + name); await click('text=[ REVIEW BURN ]');
   await page.waitForSelector('[data-hold="burn"]', { timeout: 15000 }); await page.waitForTimeout(300); await shot('burn-review-' + name);
   await page.fill('#cf', 'burn'); await hold('[data-hold="burn"]'); await page.waitForSelector('text=BURNED', { timeout: 15000 });
   await click('text=[ HOME ]'); await page.waitForTimeout(500);
 };
 { // the confirm word is required
-  await click('[data-go="send"]'); await page.waitForSelector('#as'); await click('[data-go="burn"]'); await page.selectOption('#as', 'spl:' + USDC.test); await page.waitForTimeout(150);
+  if (await page.locator('[data-go="send"] ~ [data-go="burn"], form[data-form="send"] [data-go="burn"]').count()) fail('burn button still on the send screen');
+  await click('nav [data-go="burn"]'); await click(`[data-go="burncoin"][data-arg="spl:${USDC.test}"]`); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
   await page.fill('#amt', '1'); await click('text=[ REVIEW BURN ]'); await page.waitForSelector('[data-hold="burn"]', { timeout: 15000 });
   await hold('[data-hold="burn"]'); await page.waitForSelector('text=type burn to confirm');
   if (tokAmount('test', S.ataOf(me.sol, USDC.test)) !== 20_000_000n) fail('burned without the word');
-  await click('[data-go="burn"]'); await click('[data-go="send"]'); await click('[data-go="home"]'); await page.waitForTimeout(300);
+  await click('.top [data-go="burncoin"]'); await page.waitForSelector('text=[ REVIEW BURN ]'); await click('.top [data-go="burn"]'); await page.waitForSelector('text=COINS & TOKENS'); await click('nav [data-go="home"]'); await page.waitForTimeout(300);
 }
 await burn('spl:' + USDC.test, '2', 'spl');
 if (tokAmount('test', S.ataOf(me.sol, USDC.test)) !== 18_000_000n) fail('spl burn: ' + tokAmount('test', S.ataOf(me.sol, USDC.test)));
