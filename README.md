@@ -1,9 +1,12 @@
 # Void Wallet (v0.8.0)
 
-A Chrome extension wallet for Solana, Ethereum and Bitcoin, with post-quantum keys and an exposed-key shield.
+> [!WARNING]
+> **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
+> Mainnet is real money, and a bug can lose it. Mainnet stays off until you turn it on, and each send
+> is capped (default $100, adjustable up to $10k or off). Found a security bug? See [SECURITY.md](SECURITY.md).
 
-> **Not audited.** Mainnet is real money, and a bug can lose it. Mainnet stays off until you turn it on,
-> and each send is capped (default $100, adjustable up to $10k or off). Start with amounts you can afford to lose.
+A Chrome extension wallet for Solana, Bitcoin and seven EVM chains (Ethereum, Base, BNB Chain, HyperEVM,
+Robinhood Chain, Arc, Ink), with post-quantum keys, a quantum vault for Solana and an exposed-key shield.
 
 ## Install
 1. Unzip `void-wallet.zip`. Make sure `manifest.json` is directly inside the folder you pick, not in a nested folder.
@@ -81,3 +84,6 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - Solana sends go to LiteSVM and really execute.
   - The Ethereum mock checks signer, nonce and balances.
   - The Bitcoin mock verifies every input signature.
+
+## License
+MIT. See [LICENSE](LICENSE).

@@ -10,8 +10,8 @@
     "e2e": "node test/e2e.browser.mjs"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "ninetwoofives",
+  "license": "MIT",
   "dependencies": {
     "@noble/ciphers": "^2.5.0",
     "@noble/curves": "^2.5.0",
