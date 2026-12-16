@@ -350,7 +350,7 @@ step('wallet created, testnet funded');
 await click('#done');
 for (const lab of await page.locator('label.f').allTextContents()) { const i = +lab.match(/#(\d+)/)[1] - 1; await page.locator(`button[data-act="pick"][data-i="${i}"][data-w="${words[i]}"]`).click(); }
 await click('#seal');
-await page.waitForSelector('text=TESTNET · NO VALUE', { timeout: 20000 });
+await page.waitForSelector('text=NO VALUE · PRACTICE', { timeout: 20000 });
 await page.waitForSelector('text=exposed coins', { timeout: 15000 }); await page.waitForTimeout(600); await shot('home-test');
 const rows = await page.locator('.list .li').allTextContents();
 for (const want of ['SOL', 'ETH', 'BTC', 'USDC']) if (!rows.some((r) => r.includes(want))) fail('missing row ' + want + ': ' + rows.join(' / '));
@@ -553,7 +553,7 @@ evm.base.main.bal[me.eth0] = 2n * 10n ** 16n; // 0.02 ETH on Base
 await click('[data-go="settings"]'); await click('[data-go="net"]'); await page.waitForTimeout(300); await shot('net-switch');
 await hold('[data-hold="toMain"]'); await page.waitForSelector('text=tick the box first');
 await page.check('#ack'); await hold('[data-hold="toMain"]');
-await page.waitForSelector('text=MAINNET · REAL MONEY', { timeout: 15000 }); await page.waitForSelector('text=$300.00', { timeout: 15000 }); await page.waitForTimeout(500); await shot('home-main');
+await page.waitForSelector('text=REAL MONEY · UNAUDITED', { timeout: 15000 }); await page.waitForSelector('text=$300.00', { timeout: 15000 }); await page.waitForTimeout(500); await shot('home-main');
 step('mainnet: switch needs the box + a hold; total $300.00');
 const dest = S.solAddress(C.randomBytes(32));
 await review('sol', dest, '2'); await shot('review-over-limit');
@@ -570,7 +570,7 @@ await click('text=[ HOME ]'); await page.waitForTimeout(400);
 await click('[data-go="log"]'); await page.waitForTimeout(200); await shot('log-main');
 
 // ---- swaps (mainnet) ----
-const toHome = async () => { await click('[data-go="home"]'); await page.waitForSelector('text=MAINNET · REAL MONEY'); await page.waitForTimeout(1200); };
+const toHome = async () => { await click('[data-go="home"]'); await page.waitForSelector('text=REAL MONEY · UNAUDITED'); await page.waitForTimeout(1200); };
 await toHome();
 await click('nav [data-go="market"]'); await page.waitForSelector('text=MOST TRADED'); await page.waitForSelector('[data-act="open"]', { timeout: 15000 }); await page.waitForTimeout(300); await shot('market');
 await page.fill('#q', 'bonk'); await page.press('#q', 'Enter'); await page.waitForSelector('[data-act="open"]'); await click('[data-act="open"]');
@@ -625,9 +625,9 @@ await page.fill('#to', dest); await page.fill('#amt', '2'); await click('text=[ 
 if (!(await page.locator('text=$200.00 · no send limit').count()) || !(await page.locator('text=HOLD TO SIGN · REAL').count())) fail('limit off not applied');
 step('limit off: $200 send allowed after tick + hold; quick $5/$100 fill the right amounts');
 await click('[aria-label="Back"]'); await page.waitForTimeout(200);
-await click('[aria-label="Back"]'); await page.waitForSelector('text=MAINNET · REAL MONEY');
+await click('[aria-label="Back"]'); await page.waitForSelector('text=REAL MONEY · UNAUDITED');
 await click('[data-go="settings"]'); await click('[data-go="net"]'); await click('text=[ BACK TO TESTNET ]');
-await page.waitForSelector('text=TESTNET · NO VALUE'); step('back to testnet');
+await page.waitForSelector('text=NO VALUE · PRACTICE'); step('back to testnet');
 
 // ---- NFTs (devnet) ----
 await click('nav [data-go="nfts"]'); await page.waitForSelector('.nft', { timeout: 15000 }); await page.waitForTimeout(300); await shot('nfts');
@@ -703,13 +703,13 @@ await click('[data-act="rm"]'); await page.waitForSelector('text=none.');
 await dapp.waitForFunction(() => window.ethereum.selectedAddress === null && window.__w[0].accounts.length === 0, null, { timeout: 5000 });
 if ((await dapp.evaluate(() => window.ethereum.request({ method: 'eth_accounts' }))).length) fail('still connected');
 step('disconnect from settings: the site loses both accounts at once');
-await click('[aria-label="Back"]'); await click('nav [data-go="home"]'); await page.waitForSelector('text=TESTNET · NO VALUE');
+await click('[aria-label="Back"]'); await click('nav [data-go="home"]'); await page.waitForSelector('text=NO VALUE · PRACTICE');
 
-await page.reload(); await page.waitForSelector('text=TESTNET · NO VALUE'); step('session survives reopen');
+await page.reload(); await page.waitForSelector('text=NO VALUE · PRACTICE'); step('session survives reopen');
 await click('text=[ lock ]'); await page.waitForSelector('#pw', { timeout: 5000 });
 await page.fill('#pw', 'wrong-password'); await page.keyboard.press('Enter'); await page.waitForSelector('text=wrong password', { timeout: 10000 });
 await page.fill('#pw', 'Void-test-password-1'); await page.keyboard.press('Enter');
-await page.waitForSelector('text=TESTNET · NO VALUE', { timeout: 15000 }); step('lock / wrong password / unlock');
+await page.waitForSelector('text=NO VALUE · PRACTICE', { timeout: 15000 }); step('lock / wrong password / unlock');
 
 await ctx.close();
 if (!clAsked) errors.push("DAI price never asked from Chainlink");
