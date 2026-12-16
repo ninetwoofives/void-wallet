@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/unit.test.mjs test/chains.test.mjs test/dapp.test.mjs test/wots.test.mjs test/vault.test.mjs test/pyth.test.mjs test/chainlink.test.mjs",
+    "test": "node --test test/unit.test.mjs test/chains.test.mjs test/dapp.test.mjs test/wots.test.mjs test/vault.test.mjs test/pyth.test.mjs test/chainlink.test.mjs test/fee.test.mjs",
     "build": "node build.mjs",
     "zip": "node build.mjs --zip",
     "e2e": "node test/e2e.browser.mjs"

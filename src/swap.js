@@ -1,4 +1,4 @@
-// Swaps: Jupiter on Solana, KyberSwap on Ethereum. Both are mainnet-only aggregators.
+// Swaps: Jupiter on Solana, KyberSwap on the EVM chains. Both are mainnet-only aggregators.
 import { base64 } from '@scure/base';
 
 export const WSOL = 'So11111111111111111111111111111111111111112';
@@ -19,16 +19,20 @@ export function jupiter(key, fetchFn = (...a) => fetch(...a)) {
   const base = key ? 'https://api.jup.ag/swap/v1' : 'https://lite-api.jup.ag/swap/v1';
   const headers = { 'content-type': 'application/json', ...(key ? { 'x-api-key': key } : {}) };
   return {
-    async quote({ inputMint, outputMint, amount, slippageBps }) {
-      const q = new URLSearchParams({ inputMint, outputMint, amount: String(amount), slippageBps: String(slippageBps), restrictIntermediateTokens: 'true' });
+    // feeBps > 0 asks Jupiter to keep that share of the output for the fee account given to transaction()
+    async quote({ inputMint, outputMint, amount, slippageBps, feeBps = 0 }) {
+      const q = new URLSearchParams({ inputMint, outputMint, amount: String(amount), slippageBps: String(slippageBps), restrictIntermediateTokens: 'true', ...(feeBps ? { platformFeeBps: String(feeBps) } : {}) });
       const j = await json(await fetchFn(`${base}/quote?${q}`, { headers }));
       if (!j.outAmount) throw new Error('no route');
-      return { raw: j, inAmount: BigInt(j.inAmount), outAmount: BigInt(j.outAmount), minOut: BigInt(j.otherAmountThreshold), impact: Number(j.priceImpactPct || 0) * 100,
+      if (feeBps && (Number(j.platformFee?.feeBps) !== feeBps)) throw new Error('swap fee not applied');
+      if (!feeBps && j.platformFee && Number(j.platformFee.feeBps)) throw new Error('unexpected swap fee');
+      return { raw: j, feeBps, feeAmount: feeBps ? BigInt(j.platformFee.amount || 0) : 0n, inAmount: BigInt(j.inAmount), outAmount: BigInt(j.outAmount), minOut: BigInt(j.otherAmountThreshold), impact: Number(j.priceImpactPct || 0) * 100,
         route: [...new Set((j.routePlan || []).map((r) => r.swapInfo?.label).filter(Boolean))].join(' → ') || 'jupiter' };
     },
-    async transaction(quote, user) {
+    async transaction(quote, user, feeAccount) {
+      if (!!quote.feeBps !== !!feeAccount) throw new Error('fee account mismatch');
       const j = await json(await fetchFn(`${base}/swap`, { method: 'POST', headers, body: JSON.stringify({
-        quoteResponse: quote.raw, userPublicKey: user, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
+        quoteResponse: quote.raw, userPublicKey: user, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true, ...(feeAccount ? { feeAccount } : {}),
         prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 1_000_000, priorityLevel: 'medium' } },
       }) }));
       if (!j.swapTransaction) throw new Error('no swap transaction');
@@ -42,13 +46,19 @@ export function kyber(fetchFn = (...a) => fetch(...a), chain = 'ethereum') {
   if (!/^[a-z]+$/.test(chain)) throw new Error('bad chain');
   const base = `https://aggregator-api.kyberswap.com/${chain}/api/v1`, headers = { 'content-type': 'application/json', 'x-client-id': 'void-wallet' };
   return {
-    async quote({ tokenIn, tokenOut, amount }) {
-      const q = new URLSearchParams({ tokenIn, tokenOut, amountIn: String(amount) });
+    // fee = { bps, receiver }: KyberSwap keeps bps of the input and sends it to receiver
+    async quote({ tokenIn, tokenOut, amount, fee }) {
+      const q = new URLSearchParams({ tokenIn, tokenOut, amountIn: String(amount),
+        ...(fee ? { feeAmount: String(fee.bps), isInBps: 'true', chargeFeeBy: 'currency_in', feeReceiver: fee.receiver } : {}) });
       const j = await json(await fetchFn(`${base}/routes?${q}`, { headers }));
       if (j.code !== 0 || !j.data?.routeSummary) throw new Error(j.message || 'no route');
-      const s = j.data.routeSummary;
+      const s = j.data.routeSummary, x = s.extraFee || {};
+      // the route must carry exactly the fee asked for, or none at all
+      const charged = !!(x.feeAmount && Number(x.feeAmount));
+      if (fee ? !(charged && Number(x.feeAmount) === fee.bps && x.isInBps === true && x.chargeFeeBy === 'currency_in' && String(x.feeReceiver).toLowerCase() === fee.receiver.toLowerCase()) : charged) throw new Error('swap fee mismatch');
+      if (BigInt(s.amountIn) !== BigInt(amount)) throw new Error('swap amount mismatch');
       const ins = Number(s.amountInUsd || 0), outs = Number(s.amountOutUsd || 0);
-      return { raw: s, router: j.data.routerAddress, inAmount: BigInt(s.amountIn), outAmount: BigInt(s.amountOut), impact: ins > 0 ? Math.max(0, ((ins - outs) / ins) * 100) : 0,
+      return { raw: s, feeBps: fee ? fee.bps : 0, feeAmount: fee ? (BigInt(amount) * BigInt(fee.bps)) / 10000n : 0n, router: j.data.routerAddress, inAmount: BigInt(s.amountIn), outAmount: BigInt(s.amountOut), impact: ins > 0 ? Math.max(0, ((ins - outs) / ins) * 100) : 0,
         route: [...new Set((s.route || []).flat().map((h) => h.exchange).filter(Boolean))].join(' → ') || 'kyberswap' };
     },
     async transaction(quote, user, slippageBps) {
