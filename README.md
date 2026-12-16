@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.10.0)
+# Void Wallet (v0.10.1)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -14,6 +14,7 @@ Robinhood Chain, Arc, Ink), with post-quantum keys, a quantum vault for Solana a
 1. Unzip `void-wallet.zip`. Make sure `manifest.json` is directly inside the folder you pick, not in a nested folder.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose that folder.
+4. Pin Void and open it. **CREATE WALLET** opens in its own tab, so clicking elsewhere (to write the words down) doesn't close it. If a window closes mid-way anyway, open Void again within 30 minutes: you're back on the same step, with the same words. That progress is held in memory only (`chrome.storage.session`) and cleared once the vault is sealed.
 
 ## Networks
 | | Testnet (default) | Mainnet (opt-in) |
