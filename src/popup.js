@@ -8,6 +8,7 @@ import * as PY from './pyth.js';
 import * as CL from './chainlink.js';
 import * as NFT from './nft.js';
 import * as SW from './swap.js';
+import { FEE, feePct } from './fee.js';
 import * as QV from './vault.js';
 import { vaultDoor, playDoor, playStack, spinDial } from './vaultdoor.js';
 import qrcode from 'qrcode-generator';
@@ -1515,6 +1516,21 @@ function swapList(chain, extra) {
   for (const t of ercOf(n, chain)) list.push({ id: tokId({ ...t, chain }), sym: t.sym, addr: E.checksum(t.addr), decimals: t.decimals, cg: t.cg, unknown: !t.cg });
   return list.map((x) => ({ ...x, chain, balance: bal(x.id) }));
 }
+// The fee wallet's token account for a mint, if it exists and can receive; else null (no fee on this swap).
+async function solFeeAccount(mint) {
+  if (!FEE.bps || !FEE.sol) return null;
+  const cands = [S.PROGRAM.token, S.PROGRAM.token2022].map((prog) => ({ prog, addr: S.ataOf(FEE.sol, mint, prog) }));
+  const infos = await R.sol().multi(cands.map((c) => c.addr));
+  for (let i = 0; i < cands.length; i++) {
+    const a = infos[i], d = a?.data;
+    if (!a || a.owner !== cands[i].prog || !d || d.length < 165) continue;
+    if (base58.encode(d.slice(0, 32)) !== mint || base58.encode(d.slice(32, 64)) !== FEE.sol || d[108] !== 1) continue; // 1 = initialized, not frozen
+    return cands[i].addr;
+  }
+  return null;
+}
+const evmFee = () => (FEE.bps && /^0x[0-9a-fA-F]{40}$/.test(FEE.evm) ? { bps: FEE.bps, receiver: E.checksum(FEE.evm) } : null);
+
 async function planSwap(from, to, amount) {
   const checks = [], slip = settings.slip; let block = '';
   if (isMain()) B.px = await prices().catch(() => B.px ?? null);
@@ -1523,9 +1539,15 @@ async function planSwap(from, to, amount) {
   let p;
   if (from.chain === 'sol') {
     const jup = SW.jupiter(settings.jupKey);
-    const q = await jup.quote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps: slip });
-    const tx = await jup.transaction(q, W.sol);
-    const t = S.parseTx(tx), ins = S.inspectTx(t, W.sol);
+    let feeAcct = await solFeeAccount(to.mint).catch(() => null);
+    let q = await jup.quote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps: slip, feeBps: feeAcct ? FEE.bps : 0 });
+    let tx = await jup.transaction(q, W.sol, feeAcct), t = S.parseTx(tx);
+    if (feeAcct && !t.keys.includes(feeAcct)) { // can't see where the fee goes: swap without it
+      feeAcct = null; q = await jup.quote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps: slip });
+      tx = await jup.transaction(q, W.sol); t = S.parseTx(tx);
+    }
+    const ins = S.inspectTx(t, W.sol);
+    if (q.feeBps) checks.push([true, `void fee ${feePct(q.feeBps)} · ${fmtA(to, q.feeAmount)} ${to.sym}`]);
     const allowed = new Set([S.PROGRAM.budget, S.PROGRAM.ata, S.PROGRAM.system, S.PROGRAM.token, S.PROGRAM.token2022, SW.JUP_PROGRAM]);
     if (t.ixs.some((i) => !allowed.has(i.program)) || !t.ixs.some((i) => i.program === SW.JUP_PROGRAM) || ins.block.length || t.keys[0] !== W.sol) {
       block = 'UNEXPECTED TRANSACTION'; checks.push([false, 'the swap service sent something other than a jupiter swap']);
@@ -1539,7 +1561,8 @@ async function planSwap(from, to, amount) {
     if (!nc.kyber) throw new Error('swaps run on mainnet');
     const k = SW.kyber(undefined, nc.kyber), r = R.evm(c);
     if ((await r.chainId()) !== nc.chainId) throw new Error(`node is not ${nc.name}`);
-    const q = await k.quote({ tokenIn: from.addr, tokenOut: to.addr, amount });
+    const q = await k.quote({ tokenIn: from.addr, tokenOut: to.addr, amount, fee: evmFee() });
+    if (q.feeBps) checks.push([true, `void fee ${feePct(q.feeBps)} · ${fmtA(from, q.feeAmount)} ${from.sym}`]);
     const b = await k.transaction(q, W.eth, slip);
     if (b.to.toLowerCase() !== SW.KYBER_ROUTER.toLowerCase()) { block = 'UNKNOWN ROUTER'; checks.push([false, 'the swap router is not kyberswap\'s']); }
     else checks.push([true, 'kyberswap router ' + short(b.to)]);

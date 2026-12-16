@@ -85,5 +85,15 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - The Ethereum mock checks signer, nonce and balances.
   - The Bitcoin mock verifies every input signature.
 
+## Fees
+Void Wallet charges one fee: **0.5% on swaps**. Sends, receives, burns, the vault and website signing are free.
+The fee is shown on the swap review before you sign, and it's paid inside the swap transaction itself:
+- **Solana (Jupiter):** taken from the token you receive and paid to the fee wallet's token account for that token. If the fee wallet has no account for that token, the swap has no fee.
+- **EVM chains (KyberSwap):** taken from the token you pay with and sent to the fee address.
+
+The wallet checks that each swap carries exactly this fee to exactly these addresses, or none, and refuses anything else.
+The fee addresses live in `src/fee.js`; leave one empty to turn the fee off on that side.
+Network fees (gas) and the swap pools' own fees are separate and go to the blockchain and the pools, not to Void Wallet.
+
 ## License
 MIT. See [LICENSE](LICENSE).
