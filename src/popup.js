@@ -11,14 +11,14 @@ import * as SW from './swap.js';
 import { FEE, feePct } from './fee.js';
 import { logoSvg } from './logo.js';
 import * as QV from './vault.js';
-import { vaultDoor, playDoor, playStack, spinDial } from './vaultdoor.js';
+import { vaultDoor, playDoor, playStack, spinDial, startVaultHole, balSize } from './vaulthole.js';
 import qrcode from 'qrcode-generator';
 import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -192,26 +192,31 @@ function go(name, a) {
 
 // ---------- holding a button (sign, move, wipe) ----------
 let holdT = null, BUSY = false;
-function holdStart(btn) {
+function holdStart(btn, at) {
   if (btn.disabled || BUSY) return;
   const fill = btn.querySelector('.fill'); let p = 0;
   const before = holeMode(); setHole('tidal');
   clearInterval(holdT); btn.classList.add('holding');
-  const t0 = performance.now();   // real elapsed time, so a busy page can't stretch or shrink the hold
+  // timed from the press itself (the event's own timestamp), so a busy page can't stretch or shrink the hold
+  const t0 = at ?? performance.now();
+  btn._held = t0;
   holdT = setInterval(() => {
     p = Math.min(100, (performance.now() - t0) / 12); fill.style.width = p + '%';
-    if (p >= 100) {
-      clearInterval(holdT); holdT = null; fill.style.width = '0'; btn.classList.remove('holding');
-      // one run at a time: a second hold while this one signs or sends does nothing
-      BUSY = true; btn.disabled = true;
-      Promise.resolve().then(() => acts[btn.dataset.hold]?.(btn)).catch(() => {}).finally(() => { BUSY = false; btn.disabled = false; });
-    }
+    if (p >= 100) holdDone(btn);
   }, 60);
   btn.dataset.before = before;
 }
-function holdStop(btn) {
+function holdDone(btn) {
+  clearInterval(holdT); holdT = null; btn.querySelector('.fill').style.width = '0'; btn.classList.remove('holding');
+  // one run at a time: a second hold while this one signs or sends does nothing
+  BUSY = true; btn.disabled = true;
+  Promise.resolve().then(() => acts[btn.dataset.hold]?.(btn)).catch(() => {}).finally(() => { BUSY = false; btn.disabled = false; });
+}
+function holdStop(btn, at) {
   btn.classList.remove('holding');
   if (!holdT) return;
+  // held the full time but the release was handled before the timer: it still counts
+  if ((at ?? performance.now()) - (btn._held ?? Infinity) >= 1200) return holdDone(btn);
   clearInterval(holdT); holdT = null;
   btn.querySelector('.fill').style.width = '0';
   setHole(btn.dataset.before || 'idle');
@@ -2040,7 +2045,7 @@ const sol9 = (l, f = 4) => C.formatUnits(BigInt(l), 9, f);
 const nowS = () => Math.floor(Date.now() / 1000);
 const span = (s) => (s <= 0 ? 'ready' : s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`);
 const delayTxt = (s) => (s % 86400 === 0 ? s / 86400 * 24 + 'h' : span(s));
-const door = (state, label = '', w = 312) => vaultDoor(state === 'spin' ? 'sealed' : state, label, w);
+const door = (state, label = '', w = 312, opts) => vaultDoor(state === 'spin' ? 'sealed' : state, label, w, opts);
 // sealed / open / empty / alert / none switch at once; 'unlock' and 'lock'
 // play the mechanism; 'spin' dials the combination while work happens.
 function setDoor(state, label) {
@@ -2050,7 +2055,7 @@ function setDoor(state, label) {
   if (state === 'spin') { spinDial(d); return Promise.resolve(); }
   return playDoor(d, state);
 }
-// tapping the door shows what it does: a sealed door opens and shuts again
+// tapping the vault shows what it does: the jet fires, then dies down
 async function tapDoor() {
   const d = $('#vd'); if (!d || d.classList.contains('moving') || d.classList.contains('working') || /s-(none|alert)/.test(d.className)) return;
   if (/s-(open|empty)/.test(d.className)) return playDoor(d, 'lock');
@@ -2069,7 +2074,13 @@ function vaultAssets(p, toks, rent) {
     }),
   ];
 }
-const qvAsset = (st, x) => st.assets.find((a) => (x.token || x.src) ? a.token?.account === (x.src || x.token.account) : a.id === 'sol') || null;
+// a waiting request always carries a source field (all zeros for SOL), so its
+// token flag decides; a signed message only has a source when it moves a token
+const qvAsset = (st, x) => {
+  const tok = typeof x.token === 'boolean' ? x.token : !!(x.src || x.token);
+  const acct = x.src || x.token?.account;
+  return st.assets.find((a) => (tok ? a.token?.account === acct : a.id === 'sol')) || null;
+};
 
 async function qvScan(force) {
   const prog = qvProgram();
@@ -2145,9 +2156,9 @@ async function qvSendMain(m, token = null) {
 Object.assign(SCREENS, {
   async qvault() {
     const prog = qvProgram();
-    const shell = (doorState, label, body, acts = {}) => render(`<div class="scr" style="padding-bottom:12px">
+    const shell = (doorState, label, body, acts = {}, look) => render(`<div class="scr" style="padding-bottom:12px">
       <div class="top"><span class="mini">VAULT <span class="xs ${isMain() ? 'red' : 'mut'}" style="font-weight:400">${N().label}</span></span><button type="button" class="lnk xs" data-act="refresh">[ refresh ]</button></div>
-      <div style="margin-top:6px">${door(doorState, label, 264)}</div>${body}</div>${nav('qvault')}`, { tapDoor, refresh() { QVS = null; go('qvault'); }, ...acts });
+      <div style="margin-top:6px">${door(doorState, label, 264, look)}</div>${body}</div>${nav('qvault')}`, { tapDoor, refresh() { QVS = null; go('qvault'); }, ...acts });
     if (!prog) {
       return shell('none', 'NO PROGRAM', `
         <h1 style="margin-top:16px;text-align:center"><b>&gt;</b> vault not set up</h1>
@@ -2188,6 +2199,9 @@ Object.assign(SCREENS, {
         ${left > 0 ? `<button type="button" class="lnk xs red" data-act="cancel" data-slot="${x.slot}" ${prior ? 'disabled' : ''}>[cancel]</button>` : `<button type="button" class="lnk xs" data-act="release" data-slot="${x.slot}" ${prior?.kind === 'cancel' && prior.slot === x.slot ? 'disabled' : ''}>[release]</button>`}</div>`;
     }).join('');
     const priorTxt = prior && (prior.kind === 'cancel' ? 'a cancel' : `${fmtA(qvAsset(st, prior) || { decimals: 9 }, BigInt(prior.amount))} ${esc(qvAsset(st, prior)?.sym || '')} → ${esc(short(prior.dest))}`);
+    // the disk is the balance; a waiting withdrawal turns it into a clock
+    const waiting = p.pending.filter((x) => x.ready > now).sort((x, y) => x.ready - y.ready)[0];
+    const look = { bal: balSize(isMain() && B.px ? total : 0, Number(st.assets[0].balance) / 1e9), lock: waiting && !prior ? (waiting.ready - now) / Math.max(1, p.delay) : undefined };
     shell(prior ? 'alert' : 'sealed', prior ? 'UNFINISHED' : 'SEALED', `
       <button type="button" class="vbal big" data-act="hide" style="display:block;margin:2px auto 0">${hideBal ? '••••' : isMain() && B.px ? usd(total) : sol9(st.assets[0].balance) + ' SOL'}</button>
       <div class="vnum">KEY #${p.seq} UNUSED · ${delayTxt(p.delay)} LOCK${p.hasRecovery ? ' · RECOVERY ON' : ''}</div>
@@ -2226,7 +2240,7 @@ Object.assign(SCREENS, {
           QVS = null; B.at = null; await sleep(600); go('qvault');
         } catch (e) { setDoor('alert', 'FAILED'); toast(e.message.slice(0, 70)); }
       },
-    });
+    }, look);
   },
 
   // ---- create: settings, recovery code, one transaction ----
@@ -2576,8 +2590,8 @@ document.addEventListener('click', (ev) => {
   acts[a.dataset.act]?.(a);
 });
 document.addEventListener('submit', (ev) => { ev.preventDefault(); touch(); acts.submit?.(); });
-document.addEventListener('pointerdown', (ev) => { const b = ev.target.closest('[data-hold]'); if (b) { ev.preventDefault(); holdStart(b); } });
-['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => document.addEventListener(t, (ev) => { const b = ev.target.closest?.('[data-hold]'); if (b) holdStop(b); }, true));
+document.addEventListener('pointerdown', (ev) => { const b = ev.target.closest('[data-hold]'); if (b) { ev.preventDefault(); holdStart(b, ev.timeStamp); } });
+['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => document.addEventListener(t, (ev) => { const b = ev.target.closest?.('[data-hold]'); if (b) holdStop(b, ev.timeStamp); }, true));
 document.addEventListener('keydown', (ev) => { const b = ev.target.closest?.('[data-hold]'); if (b && (ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) { ev.preventDefault(); holdStart(b); } });
 document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[data-hold]'); if (b && (ev.key === ' ' || ev.key === 'Enter')) holdStop(b); });
 
@@ -2586,7 +2600,7 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
   [vault, meta, settings] = await Promise.all([local.get('vault'), local.get('meta'), local.get('settings')]);
   settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, slip: 50, jupKey: '', nftImages: false, nfts: { test: [], main: [] }, vaultProgram: { test: '', main: '' }, autoSeal: { test: '', main: '' }, ...(settings || {}) };
   settings.vaultProgram ||= { test: '', main: '' };
-  setMotion(); startHoles(motionOn);
+  setMotion(); startHoles(motionOn); startVaultHole(motionOn);
   // v0.2 kept one set of testnet nodes
   if (!settings.rpc || settings.rpc.sol) settings.rpc = { test: { ...DEFAULT_RPC('test'), ...(settings.rpc?.sol ? { sol: settings.rpc.sol, eth: settings.rpc.eth } : {}) }, main: DEFAULT_RPC('main') };
   for (const n of ['test', 'main']) settings.rpc[n] = { ...DEFAULT_RPC(n), ...settings.rpc[n] };

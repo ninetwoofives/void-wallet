@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.9.0)
+# Void Wallet (v0.10.0)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -52,7 +52,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Swaps (mainnet) | Solana: SOL ↔ Solana tokens via Jupiter. Ethereum, Base, BNB Chain, HyperEVM, Robinhood Chain and Arc: the chain's coin ↔ its tokens via KyberSwap (same router address on all six). Ink has no in-app swaps: KyberSwap doesn't serve it. Each swap transaction is checked before you sign: Jupiter swaps may only call Jupiter, token and system programs; KyberSwap swaps must go to its known router; approvals are for the exact amount, never unlimited. Same-chain only, no bridges |
 | NFTs | Solana NFTs listed by themselves (DAS if your node has it, else on-chain metadata). Ethereum ERC-721 added by contract and id. Pictures are off until you turn them on, because they load from each NFT's server. Programmable and compressed NFTs are shown but can't be sent yet |
 | Websites | Pages can find Void as a Solana wallet (Wallet Standard) and an Ethereum wallet (EIP-1193, announced via EIP-6963). Every connect and signature opens an approval window. Solana transactions are simulated and show your balance changes; Ethereum transactions are simulated and decoded. Known drainer patterns (assigning your account away, changing a token account's owner) are blocked; approvals, permits and "approve all NFTs" get red warnings; a sign-in message for a different site is blocked. Disconnect sites under SET → connected sites |
-| Quantum vault | SOL and Solana tokens held behind one-time hash-based keys ([program/](program/README.md)), not behind your Solana address's curve key. One vault per wallet; every action signs once with key #n from your phrase and hands control to key #n+1. A signed action that didn't land can only be resent exactly as signed, even from another device. The door animates what's happening |
+| Quantum vault | SOL and Solana tokens held behind one-time hash-based keys ([program/](program/README.md)), not behind your Solana address's curve key. One vault per wallet; every action signs once with key #n from your phrase and hands control to key #n+1. A signed action that didn't land can only be resent exactly as signed, even from another device. The vault is drawn as a black hole whose glowing disk is your balance: deposits spiral in, withdrawals leave on the jet, and a waiting withdrawal dims the disk ring by ring like a clock |
 | Time lock | Set when the vault is made, enforced by the program: a daily instant amount per asset (none, 1, 10 or 100 test units; $100, $1k or $10k on mainnet). Anything bigger becomes a request that waits 24h, 72h or 7 days and can be cancelled while it waits. Up to 4 payouts waiting at once |
 | Recovery code | Optional 12 words shown once when the vault is made and never stored. It can cancel every waiting request and move the vault to a new phrase, so a stolen phrase can be locked out before its withdrawals pay |
 | Auto-seal | SET → auto-seal: keep $50 / $200 / $1k of SOL outside (0.5 / 2 / 10 SOL on testnet). Home shows "seal it" when you're over; one hold moves the rest in |

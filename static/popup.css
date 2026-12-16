@@ -131,30 +131,15 @@ pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;backgro
 .quick button:disabled{opacity:.35;cursor:default}
 /* v0.5: the vault door (src/vaultdoor.js). States: sealed, open, empty,
    alert, none; motion (dial, wheel, bars, swing) is played from JS. */
-.vd{--w:312px;position:relative;width:var(--w);aspect-ratio:4/3;margin:0 auto 14px;display:block;flex:none;border:0;padding:0;background:#000;cursor:pointer;perspective:1100px;border-radius:4px}
-.vd .vl{position:absolute;inset:0}.vd .vl svg{display:block;width:100%;height:100%}
-.vd .vl:first-of-type{border-radius:4px;overflow:hidden}
-.vd .vdoor{transform-origin:18.75% 50%;transform-style:preserve-3d}
-.vd .vdoor svg{position:absolute;inset:0}.vd .vdoor .dsvg{transform:translateZ(0)}
-.vd .wheel{transform-box:view-box;transform-origin:230px 150px}
-.vd .dial{transform-box:view-box;transform-origin:318px 150px}
-.vd .gb{fill:#ffe0e3;filter:drop-shadow(0 0 3px #ff3344);transform-box:fill-box;transform-origin:center}
-.vd .orbit{transform-box:view-box;transform-origin:230px 150px;animation:bh-spin 7s linear infinite}
-.vd .stack{transition:opacity .4s}
-.vd .led{fill:var(--red);filter:drop-shadow(0 0 3px var(--red))}
-.vd.unlatched .led,.vd.s-open .led,.vd.s-empty .led{fill:#2a2a2a;filter:none}
-.vd.working .led{animation:vdBlink .5s steps(2) infinite}
-.vd.s-open .vdoor,.vd.s-empty .vdoor{transform:translateZ(6px) rotateY(-74deg);filter:brightness(.62)}
-.vd.s-open .slide,.vd.s-empty .slide{transform:translateX(-16px)}
-.vd.s-open .wheel,.vd.s-empty .wheel{transform:rotate(-135deg)}
-.vd.s-empty .stack,.vd.nostack .stack{opacity:0}
-.vd.s-alert .led{animation:vdBlink .35s steps(2) infinite}
-.vd.s-alert{animation:vdShake .4s 2}
-.vd.s-none{filter:grayscale(1) brightness(.45);cursor:default}
-.vd.s-none .led{fill:#222;filter:none}
+.vd{--w:312px;position:relative;width:var(--w);aspect-ratio:4/3;margin:0 auto 14px;display:block;flex:none;border:0;padding:0;background:transparent;cursor:pointer}
+.vd .vhole{position:absolute;left:50%;top:50%;width:calc(var(--w) * .75);aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none}
+.vd .vhc{position:absolute;left:-12%;top:-12%;width:124%;height:124%;pointer-events:none}
+.vd .vhole .bh{position:absolute;inset:18%;width:auto;height:auto}
 .vd .lb{position:absolute;left:0;right:0;bottom:-15px;text-align:center;font-size:9px;letter-spacing:2px;color:var(--mut)}
-@keyframes vdBlink{50%{fill:#2a0a0d}}
-@keyframes vdShake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.vd.working .lb{color:var(--red)}
+.vd.s-none{cursor:default}
+.vd.s-alert .vhole{animation:vdShake .4s 2}
+@keyframes vdShake{25%{transform:translate(calc(-50% - 4px),-50%)}75%{transform:translate(calc(-50% + 4px),-50%)}}
 .vnum{font-size:10px;letter-spacing:2px;color:var(--mut);text-align:center}
 .vbal{font-size:26px;font-weight:500;text-align:center;letter-spacing:1px;margin-top:4px}
 .step{display:flex;gap:8px;font-size:10px;color:var(--mut);margin-top:3px}.step.on{color:var(--txt)}.step.ok b{color:var(--txt)}.step b{width:20px;flex:none;color:var(--red);font-weight:400}
@@ -195,24 +180,6 @@ pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;backgro
 .anim .toast.on{animation:vToast .35s steps(4) 1}
 @keyframes vToast{0%{clip-path:inset(0 100% 0 0)}100%{clip-path:inset(0 0 0 0)}}
 /* the vault as a black hole: halo around the door, vortex inside */
-.vd .vh,.vd .vx{position:absolute;left:57.5%;top:50%;aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none}
-.vd .vh{width:68%}.vd .vx{width:54%}
-.vd .vh i,.vd .vx i{position:absolute;inset:0;margin:auto;border-radius:50%}
-.vd .vh .g{background:radial-gradient(circle,transparent 76%,rgba(255,51,68,.32) 84%,rgba(255,51,68,.1) 92%,transparent 100%);animation:bh-breathe 4s ease-in-out infinite}
-.vd .vh .ring{background:conic-gradient(#ff3344,#a3001a 25%,#ff5c6b 50%,#a3001a 75%,#ff3344);-webkit-mask:radial-gradient(closest-side,transparent 81%,#000 83%,#000 87%,transparent 91%);mask:radial-gradient(closest-side,transparent 81%,#000 83%,#000 87%,transparent 91%);animation:bh-spin 7s linear infinite}
-.vd .vh .orb{animation:bh-spin 9s linear infinite}.vd .vh .o2{inset:6%;animation-duration:13s;animation-direction:reverse}
-.vd .vh .orb b{position:absolute;inset:0}.vd .vh .orb b::before{content:"";position:absolute;left:49.2%;top:1%;width:1.6%;height:1.6%;border-radius:50%;background:#ffe0e3;box-shadow:0 0 5px #ff3344}
-.vd .vh .orb b:nth-child(2){transform:rotate(60deg)}.vd .vh .orb b:nth-child(3){transform:rotate(120deg)}.vd .vh .orb b:nth-child(4){transform:rotate(180deg)}.vd .vh .orb b:nth-child(5){transform:rotate(240deg)}.vd .vh .orb b:nth-child(6){transform:rotate(300deg)}
-.vd .vh .o2 b:nth-child(2){transform:rotate(90deg)}.vd .vh .o2 b:nth-child(3){transform:rotate(180deg)}.vd .vh .o2 b:nth-child(4){transform:rotate(270deg)}
-.vd .vx{background:#000;border-radius:50%}
-.vd .vx .disk{background:conic-gradient(#ff3344,#1a0004 25%,#ff5c6b 50%,#1a0004 75%,#ff3344);-webkit-mask:radial-gradient(closest-side,transparent 34%,#000 40%,rgba(0,0,0,.5) 70%,transparent 96%);mask:radial-gradient(closest-side,transparent 34%,#000 40%,rgba(0,0,0,.5) 70%,transparent 96%);animation:bh-spin 2.6s linear infinite;opacity:.85}
-.vd .vx .d2{transform:scale(.8);animation-duration:1.7s;animation-direction:reverse;opacity:.45}
-.vd .vx .core{width:34%;height:34%;background:#000;box-shadow:0 0 0 1px #2a0006,0 0 16px rgba(255,51,68,.7)}
-.vd .edge{filter:drop-shadow(0 0 4px #ff3344)}.vd .hub{filter:drop-shadow(0 0 3px #ff3344)}
-.vd.working .vh .ring{animation-duration:2s}.vd.working .vh .orb{animation-duration:3s}
-.vd.s-alert .vh .g{animation:bh-breathe .5s ease-in-out infinite}
-.vd.s-none .vh{opacity:.3}
-@media (prefers-reduced-motion:reduce){.vd .vh *,.vd .vx *{animation-duration:30s !important}}
 .bh-wave{position:absolute;border-radius:50%;border:1.5px solid #ff5c6b;box-shadow:0 0 14px #ff3344,inset 0 0 10px rgba(255,51,68,.5);pointer-events:none}
 .burnto{display:flex;flex-direction:column;gap:2px;margin-top:16px;padding:12px;border:1px solid var(--line);background:var(--panel)}
 .sec{margin:4px 0 6px;font-size:10px;letter-spacing:2px;color:var(--mut)}
@@ -241,7 +208,3 @@ body.anim .vcard{animation:vcShift 10s ease-in-out infinite alternate}
 .bh .bhc{position:absolute;left:-25%;top:-25%;width:150%;height:150%;pointer-events:none;border-radius:0;margin:0}
 .bh.gl{animation:none !important;filter:none !important}
 .bh.gl>div{display:none}
-.vd .vx .bh{position:absolute;inset:0;width:100%;height:100%}
-.vd .vx .bh .bhc{left:0;top:0;width:100%;height:100%;border-radius:50%}
-.vd .vx:has(.bh.gl){background:none}
-.vd .vx:has(.bh.gl)>i{display:none}
