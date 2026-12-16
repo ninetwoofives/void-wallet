@@ -38,12 +38,14 @@ async function setSite(origin, chain, on) {
 const pending = new Map();
 let queue = Promise.resolve();
 function ask(origin, kind, chain, params) {
-  const run = () => new Promise((resolve, reject) => {
+  // the network the site saw when it asked: the approval window refuses the request if Void has switched since
+  const netP = readState().then((s) => (s.settings?.net === 'main' ? 'main' : 'test'));
+  const run = () => netP.then((net) => new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
-    chrome.storage.session.set({ ['req:' + id]: { id, origin, kind, chain, params, at: Date.now() } }).then(() =>
+    chrome.storage.session.set({ ['req:' + id]: { id, origin, kind, chain, params, net, at: Date.now() } }).then(() =>
       chrome.windows.create({ url: chrome.runtime.getURL('popup.html?req=' + id), type: 'popup', width: 376, height: 640, focused: true }))
       .then((w) => pending.set(id, { resolve, reject, win: w.id }), reject);
-  });
+  }));
   const p = queue.then(run, run);
   queue = p.catch(() => {});
   return p;
@@ -55,6 +57,20 @@ function settle(id, fn) {
   chrome.windows.remove(p.win).catch(() => {});
 }
 chrome.windows.onRemoved.addListener((wid) => { for (const [id, p] of pending) if (p.win === wid) settle(id, (x) => x.reject(REJECTED())); });
+// Pages get the wallet's public state from here, never from chrome.storage: the
+// content script doesn't touch storage, so a compromised page can't read or edit it.
+chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m?.type !== 'pageState') return;
+  const origin = sender.origin;
+  if (sender.id !== chrome.runtime.id || !origin || !allowedOrigin(origin) || sender.frameId !== 0 || !sender.tab) return;
+  readState().then((st) => reply(snapshot(origin, st)), () => reply(null));
+  return true;
+});
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area !== 'local' || !(ch.pub || ch.sites || ch.settings)) return;
+  chrome.tabs.query({}).then((tabs) => { for (const tb of tabs) chrome.tabs.sendMessage(tb.id, { type: 'stateChanged' }, { frameId: 0 }).catch(() => {}); }, () => {});
+});
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   // only the wallet's own pages may answer, never a content script
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL('popup.html'))) return;

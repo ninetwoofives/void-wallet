@@ -16,7 +16,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -67,8 +67,12 @@ const usd = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, m
 const saveMeta = () => local.set('meta', meta);
 const freshMeta = () => ({ v: 2, test: { ethIndex: 0, book: [], log: [] }, main: { ethIndex: 0, book: [], log: [] } });
 const assetById = (id) => B.assets.find((a) => a.id === id);
+// prices older than 5 minutes count as no price: the send limit never runs on old numbers
+const PX_MAX_AGE = 300000;
+const pxNow = () => (B.pxAt && Date.now() - B.pxAt < PX_MAX_AGE ? B.px : null);
+async function freshPrices() { try { B.px = await prices(); B.pxAt = Date.now(); } catch { /* keep what we have; pxNow() ages it out */ } }
 function usdOf(a, amount = a.balance) {
-  const p = a.cg && B.px?.[a.cg];
+  const p = a.cg && pxNow()?.[a.cg];
   return p != null && amount != null ? (Number(amount) / 10 ** a.decimals) * p : null;
 }
 
@@ -78,6 +82,14 @@ function makeWallet(mnemonic) {
   setEth(w);
   return w;
 }
+// Every EVM index that has ever signed anything, on testnet or mainnet: a signature
+// puts the public key on-chain, and the same key is used on both networks.
+function ethKey() {
+  const u = (meta.ethUsed ||= []);
+  if (!u.includes(W.ethIndex)) { u.push(W.ethIndex); saveMeta(); }
+  return W.ethPriv;
+}
+const ethUsed = (i) => (meta.ethUsed || []).includes(i);
 function setEth(w = W) { w.ethIndex = M().ethIndex; w.ethPriv = C.ethPriv(w.seed, w.ethIndex); w.eth = E.ethAddress(w.ethPriv); publishPub(w); }
 const btcReceive = () => Bt.btcKey(W.seed, net(), 0, B.btc?.nextReceive ?? 0).address;
 
@@ -175,15 +187,20 @@ function go(name, a) {
 }
 
 // ---------- holding a button (sign, move, wipe) ----------
-let holdT = null;
+let holdT = null, BUSY = false;
 function holdStart(btn) {
-  if (btn.disabled) return;
+  if (btn.disabled || BUSY) return;
   const fill = btn.querySelector('.fill'); let p = 0;
   const before = holeMode(); setHole('tidal');
   clearInterval(holdT); btn.classList.add('holding');
   holdT = setInterval(() => {
     p += 5; fill.style.width = p + '%';
-    if (p >= 100) { clearInterval(holdT); holdT = null; fill.style.width = '0'; btn.classList.remove('holding'); acts[btn.dataset.hold]?.(btn); }
+    if (p >= 100) {
+      clearInterval(holdT); holdT = null; fill.style.width = '0'; btn.classList.remove('holding');
+      // one run at a time: a second hold while this one signs or sends does nothing
+      BUSY = true; btn.disabled = true;
+      Promise.resolve().then(() => acts[btn.dataset.hold]?.(btn)).catch(() => {}).finally(() => { BUSY = false; btn.disabled = false; });
+    }
   }, 60);
   btn.dataset.before = before;
 }
@@ -364,7 +381,7 @@ const SCREENS = {
     await sleep(60);
     const { blob, key } = await C.seal(F.pw, { mnemonic: F.mnemonic, created: Date.now() });
     vault = blob; meta = freshMeta(); settings.net = 'test'; await local.set('settings', settings);
-    if (F.mode === 'import') meta.test.ethIndex = await findEthIndex(F.mnemonic);
+    if (F.mode === 'import') for (const n of ['test', 'main']) meta[n].ethIndex = await findEthIndex(F.mnemonic, n);
     await local.set('vault', vault); await saveMeta();
     W = makeWallet(F.mnemonic); F = null;
     await startSession(key);
@@ -664,7 +681,7 @@ const SCREENS = {
     </div>${nav('')}`, {
       async moveEth() {
         setHole('swallow'); setErr('');
-        try { const m = await moveEth(); go('sent', { chain: m.chain, id: m.id }); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
+        try { const m = await moveEth(); go('sent', { chain: m.chain, id: m.id }); if (m.left.length) toast('left on the old address · ' + m.left[0].slice(0, 60)); } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
       },
       async moveBtc() {
         setHole('swallow'); setErr('');
@@ -914,7 +931,7 @@ function resetBalances() { B = { loading: false, assets: [] }; }
 // ---------- balances ----------
 function exposure() {
   // the same key signs on every EVM chain: one signature anywhere puts it on-chain everywhere
-  const ethExposed = B.ethNonce != null && B.ethNonce > 0n;
+  const ethExposed = (B.ethNonce != null && B.ethNonce > 0n) || ethUsed(W.ethIndex);
   const evmFunds = B.assets.some((a) => isEvm(a.chain) && (a.kind === 'native' || a.kind === 'erc20') && a.balance > 0n);
   const ethFix = ethExposed && evmFunds;
   const btcExposed = (B.btc?.used || []).filter((u) => u.exposed && u.balance > 0n);
@@ -946,14 +963,14 @@ async function prices() {
       if (v > 0 && q.impact < 2) px[NATIVE[c].cg] = v;
     } catch { /* stays unpriced */ }
   }));
-  if (px.solana == null) throw new Error('no SOL price');
+  if (!Object.keys(px).length) throw new Error('no prices');
   return px;
 }
 const JUP_PRICE = 'https://lite-api.jup.ag/price/v3?ids=';
 
 async function refresh(force) {
   if (!W || (B.loading && !force)) return;
-  const n = net(); B.loading = true;
+  const n = net(), ethAt = W.eth; B.loading = true;
   if (screen === 'home' && !B.at) setHole('eclipse');
   const s = R.sol(), b = R.btc();
   const btcFresh = B.btc && B.btcAt && Date.now() - B.btcAt < 60000 && !force;
@@ -968,7 +985,7 @@ async function refresh(force) {
     jobs[c + ':erc'] = Promise.all(ercOf(n, c).map((t) => e.tokenBalance(E.checksum(t.addr), W.eth).then((v) => ({ ...t, chain: c, balance: v }), () => ({ ...t, chain: c, balance: null }))));
   }
   const keys = Object.keys(jobs), res = await Promise.allSettled(Object.values(jobs));
-  if (net() !== n || !W) return;
+  if (net() !== n || !W || W.eth !== ethAt) { B.loading = false; return; } // the key changed meanwhile: these balances are the old one's
   const r = Object.fromEntries(keys.map((k, i) => [k, res[i]]));
   const val = (k) => (r[k].status === 'fulfilled' ? r[k].value : undefined);
   const old = (id) => assetById(id)?.balance ?? null;
@@ -992,9 +1009,11 @@ async function refresh(force) {
       ...evmNatives.slice(1),
       ...splAssets, ...ercAssets,
     ],
-    ethNonce: nonces.length ? nonces.reduce((x, y) => (y > x ? y : x)) : B.ethNonce ?? null,
+    // a nonce only grows: keep the highest seen for this address, so an unreachable node can't make the key look unused
+    ethNonce: [...nonces, ...(B.ethAddr === W.eth && B.ethNonce != null ? [B.ethNonce] : [])].reduce((x, y) => (x == null || y > x ? y : x), null),
     btc: btcScan, btcAt: btcFresh ? B.btcAt : r.btc.status === 'fulfilled' ? Date.now() : B.btcAt,
-    px: val('px') ?? B.px ?? null,
+    px: val('px') ?? B.px ?? null, pxAt: r.px.status === 'fulfilled' ? Date.now() : B.pxAt,
+    ethAddr: W.eth,
   };
   if (['home', 'shield'].includes(screen)) go(screen, arg);
 }
@@ -1008,7 +1027,8 @@ async function plan(a, to, amount, max, burn = false) {
     p.usd = v;
     if (burn) p.checks.push([!(v > 0), v > 0 ? `destroys ≈ ${usd(v)} for good` : 'no price · nothing of known value']);
     else if (a.cg) p.block ||= limitCheck(p.checks, v, false);
-    else p.checks.push([false, a.nft ? 'nft · no price, limit not applied' : 'unknown token · no price, no limit']);
+    else if (settings.limitUsd) { p.checks.push([false, (a.nft ? 'nfts have no price' : 'this token has no price') + ", so your send limit can't check it · turn the limit off in SET to send it"]); p.block ||= 'NO PRICE · LIMIT ON'; }
+    else p.checks.push([false, a.nft ? 'nft · no price' : 'unknown token · no price']);
   }
   return p;
 }
@@ -1096,11 +1116,18 @@ function simError(sim) {
 }
 
 async function planEth(a, to, amount, max) {
-  const c = a.chain, nc = N()[c], sym = NATIVE[c].sym, r = R.evm(c), checks = []; let block = '';
+  const c = a.chain, nc = N()[c], sym = NATIVE[c].sym, r = R.evm(c), checks = [];
   const [cid, f, bal] = await Promise.all([r.chainId(), r.fees(), r.balance(W.eth)]);
   if (cid !== nc.chainId) throw new Error(`node is not ${nc.name}`);
   checks.push([true, `${nc.name} · chain id ${cid}`]);
   const tok = a.kind !== 'native';
+  let block = '';
+  // tokens sent to a token contract (often the token's own) are gone for good
+  if (a.contract && to.toLowerCase() === a.contract.toLowerCase()) { checks.push([false, "that's the token's own contract · tokens sent there are lost"]); block = 'WRONG ADDRESS'; }
+  else if (!a.burn && to.toLowerCase() !== E.DEAD.toLowerCase()) {
+    const code = await r.code(to).catch(() => '0x');
+    if (code && code !== '0x') checks.push([false, 'that address is a contract, not a wallet · only send if you know it accepts this']);
+  }
   const data = a.kind === 'erc20' ? E.erc20.transfer(to, amount) : a.kind === 'erc721' ? E.erc721.safeTransferFrom(W.eth, to, a.tokenId) : '0x';
   const call = tok ? { from: W.eth, to: a.contract, value: 0n, data } : { from: W.eth, to, value: max ? 0n : amount, data: '0x' };
   let gas;
@@ -1139,20 +1166,45 @@ async function planBtc(a, to, amount, max, burn = false) {
   return { asset: a, to, amount: built.send, fee: built.fee, hex: built.hex, txid: built.txid, checks, block };
 }
 
+// Sign once, then send those same bytes on every retry. If a send times out
+// after the node already took it, a retry can't become a second payment.
+const ALREADY = /already known|nonce too low|known transaction|already processed|alreadyprocessed|transaction already imported/i;
+async function sendOnce(store, key, sign, send, landed) {
+  let s = store[key];
+  if (s && landed && (await landed(s).catch(() => false))) return s.id;
+  if (!s) s = store[key] = await sign();
+  try { return (await send(s)) || s.id; }
+  catch (e) {
+    if (ALREADY.test(e.message)) return s.id;
+    if (/blockhash not found|block height exceeded/i.test(e.message)) { delete store[key]; throw new Error('expired before it landed · hold again to sign a fresh one'); }
+    throw e;
+  }
+}
+const solOnce = (store, key, sign) => sendOnce(store, key, sign, (s) => R.sol().send(s.tx).then(() => s.id), async (s) => !!(await R.sol().status(s.id)));
+const evmOnce = (store, key, r, sign) => sendOnce(store, key, sign, (s) => r.send(s.raw).then(() => s.id));
+
 async function broadcast(p) {
   const c = p.asset.chain;
   if (c === 'sol') {
-    const r = R.sol(), bh = await r.blockhash();
-    const body = p.burn && p.asset.kind === 'spl' ? S.burnInstructions(W.sol, p.asset, p.amount, p.close) : S.sendInstructions(W.sol, p.asset, p.to, p.amount);
-    const ixs = [S.ix.cuLimit(p.units), ...(p.price > 0n ? [S.ix.cuPrice(p.price)] : []), ...body];
-    return r.send(S.signMessage(W.solPriv, S.compileMessage(W.sol, ixs, bh)).tx);
+    p.sent ||= {};
+    return solOnce(p.sent, 'tx', async () => {
+      const bh = await R.sol().blockhash();
+      const body = p.burn && p.asset.kind === 'spl' ? S.burnInstructions(W.sol, p.asset, p.amount, p.close) : S.sendInstructions(W.sol, p.asset, p.to, p.amount);
+      const ixs = [S.ix.cuLimit(p.units), ...(p.price > 0n ? [S.ix.cuPrice(p.price)] : []), ...body];
+      const sg = S.signMessage(W.solPriv, S.compileMessage(W.sol, ixs, bh));
+      return { tx: sg.tx, id: sg.signature };
+    });
   }
   if (isEvm(c)) {
-    const r = R.evm(c);
-    const [cid, nonce] = await Promise.all([r.chainId(), r.nonce(W.eth, 'pending')]);
-    if (cid !== N()[c].chainId) throw new Error(`node is not ${N()[c].name}`);
-    const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce, ...p.fees, gas: p.gas, to: E.checksum(p.txTo), value: p.value, data: p.data });
-    return (await r.send(raw)) || hash;
+    const r = R.evm(c); p.sent ||= {};
+    return evmOnce(p.sent, 'tx', r, async () => {
+      const [cid, nonce, now] = await Promise.all([r.chainId(), r.nonce(W.eth, 'pending'), r.fees()]);
+      if (cid !== N()[c].chainId) throw new Error(`node is not ${N()[c].name}`);
+      // the network got pricier than the fee you reviewed: it would sit stuck and block later sends
+      if (now.maxFeePerGas > p.fees.maxFeePerGas) throw new Error('network fees went up since you reviewed · go back and review again');
+      const { raw, hash } = E.signTransfer(ethKey(), { chainId: cid, nonce, ...p.fees, gas: p.gas, to: E.checksum(p.txTo), value: p.value, data: p.data });
+      return { raw, id: hash };
+    });
   }
   return R.btc().broadcast(p.hex);
 }
@@ -1171,6 +1223,8 @@ async function watch(chain, id) {
       if (pending) { setHole('ripple'); $('#st').textContent = pending + ' · ' + short(id); return; }
     } catch { /* keep waiting */ }
   }
+  // two minutes and Solana still hasn't seen it: its blockhash has expired, so it never will
+  if (chain === 'sol' && screen === 'sent') { setHole('glitch'); $('#st').textContent = 'not confirmed after 2 min · it most likely expired · check the explorer before sending again'; }
 }
 
 function addLog(entry) { M().log.push({ t: Date.now(), ...entry }); M().log = M().log.slice(-100); saveMeta(); }
@@ -1178,6 +1232,7 @@ function addLog(entry) { M().log.push({ t: Date.now(), ...entry }); M().log = M(
 // ---------- shield moves ----------
 async function nextCleanEthIndex() {
   for (let i = W.ethIndex + 1; i < W.ethIndex + 20; i++) {
+    if (ethUsed(i)) continue; // signed before, maybe on the other network
     const a = E.ethAddress(C.ethPriv(W.seed, i));
     const n = await Promise.all(EVM.map((c) => R.evm(c).nonce(a).catch(() => (c === 'eth' ? Promise.reject(new Error('ethereum node unreachable')) : 0n))));
     if (n.every((x) => x === 0n)) return i;
@@ -1190,36 +1245,51 @@ async function useFreshEth() {
   setHole('ripple'); toast('fresh address');
 }
 // On every EVM chain: moves each token, then the coin left after gas, from the exposed key to a never-used one.
+// A chain that can't move (no coin for gas, node down) is skipped and reported, never a reason to stop:
+// once anything has moved, the wallet switches to the new address so moved funds stay in view.
 async function moveEth() {
-  const next = await nextCleanEthIndex(), dest = E.ethAddress(C.ethPriv(W.seed, next));
+  const mv = M().ethMove?.from === W.ethIndex ? M().ethMove : null; // a move that was cut short goes to the same place
+  const next = mv ? mv.to : await nextCleanEthIndex(), dest = E.ethAddress(C.ethPriv(W.seed, next));
+  M().ethMove = { from: W.ethIndex, to: next }; await saveMeta();
+  const from = W.eth, left = [];
   let lastId = null, lastChain = 'eth';
   for (const c of EVM) {
     const toks = B.assets.filter((a) => a.chain === c && a.kind === 'erc20' && a.balance > 0n);
     const nat = assetById(c);
     if (!toks.length && !(nat?.balance > 0n)) continue;
     const r = R.evm(c), nc = N()[c];
-    const [cid, f] = await Promise.all([r.chainId(), r.fees()]);
-    if (cid !== nc.chainId) throw new Error(`node is not ${nc.name}`);
-    let nonce = await r.nonce(W.eth, 'pending'), spent = 0n;
-    for (const t of toks) {
-      const data = E.erc20.transfer(dest, t.balance);
-      const gas = ((await r.estimateGas({ from: W.eth, to: t.contract, data })) * 12n) / 10n;
-      const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...f, gas, to: t.contract, value: 0n, data });
-      lastId = (await r.send(raw)) || hash; lastChain = c; spent += gas * f.maxFeePerGas + (nc.opStack ? (await r.l1FeeBound(230).catch(() => 0n)) * 2n : 0n);
-      addLog({ kind: 'move', chain: c, amount: fmtA(t, t.balance), sym: t.sym, to: dest, id: lastId });
-    }
-    const l1 = nc.opStack ? (await r.l1FeeBound(160).catch(() => 0n)) * 2n : 0n;
-    const g = c === 'eth' ? E.ETH.gas : (((await r.estimateGas({ from: W.eth, to: dest, value: 1n }).catch(() => E.ETH.gas)) * 12n) / 10n);
-    const bal = await r.balance(W.eth), value = bal - spent - g * f.maxFeePerGas - l1;
-    if (value > 0n) {
-      const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...f, gas: g, to: dest, value });
-      lastId = (await r.send(raw)) || hash; lastChain = c;
-      addLog({ kind: 'move', chain: c, amount: fmtC(c, value, 6), sym: NATIVE[c].sym, to: dest, id: lastId });
-    }
+    try {
+      const [cid, f, bal0] = await Promise.all([r.chainId(), r.fees(), r.balance(W.eth)]);
+      if (cid !== nc.chainId) throw new Error(`node is not ${nc.name}`);
+      // plan the token moves first: only send them if this chain's coin covers all their gas
+      const plans = [];
+      for (const t of toks) {
+        const data = E.erc20.transfer(dest, t.balance);
+        const gas = ((await r.estimateGas({ from: W.eth, to: t.contract, data }).catch(() => 100000n)) * 12n) / 10n;
+        plans.push({ t, data, gas, cost: gas * f.maxFeePerGas + (nc.opStack ? (await r.l1FeeBound(230).catch(() => 0n)) * 2n : 0n) });
+      }
+      const tokCost = plans.reduce((s, x) => s + x.cost, 0n);
+      let nonce = await r.nonce(W.eth, 'pending'), spent = 0n;
+      if (plans.length && tokCost > bal0) left.push(`${toks.map((t) => t.sym).join(', ')} on ${nc.name} (needs ${NATIVE[c].sym} for gas)`);
+      else for (const x of plans) {
+        const { raw, hash } = E.signTransfer(ethKey(), { chainId: cid, nonce: nonce++, ...f, gas: x.gas, to: x.t.contract, value: 0n, data: x.data });
+        lastId = (await r.send(raw)) || hash; lastChain = c; spent += x.cost;
+        addLog({ kind: 'move', chain: c, amount: fmtA(x.t, x.t.balance), sym: x.t.sym, to: dest, id: lastId });
+      }
+      const l1 = nc.opStack ? (await r.l1FeeBound(160).catch(() => 0n)) * 2n : 0n;
+      const g = c === 'eth' ? E.ETH.gas : (((await r.estimateGas({ from: W.eth, to: dest, value: 1n }).catch(() => E.ETH.gas)) * 12n) / 10n);
+      const value = bal0 - spent - g * f.maxFeePerGas - l1;
+      if (value > 0n) {
+        const { raw, hash } = E.signTransfer(ethKey(), { chainId: cid, nonce: nonce++, ...f, gas: g, to: dest, value });
+        lastId = (await r.send(raw)) || hash; lastChain = c;
+        addLog({ kind: 'move', chain: c, amount: fmtC(c, value, 6), sym: NATIVE[c].sym, to: dest, id: lastId });
+      }
+    } catch (e) { left.push(`${nc.name}: ${e.message.slice(0, 60)}`); }
   }
-  if (!lastId) throw new Error('nothing to move after gas');
-  M().ethIndex = next; await saveMeta(); setEth(); resetBalances();
-  return { id: lastId, chain: lastChain };
+  if (!lastId) throw new Error(left.length ? 'nothing moved · ' + left[0] : 'nothing to move after gas');
+  for (const x of left) addLog({ kind: 'left behind', chain: 'eth', amount: x, sym: '', to: from, id: '' });
+  M().ethIndex = next; delete M().ethMove; await saveMeta(); setEth(); resetBalances();
+  return { id: lastId, chain: lastChain, left };
 }
 // Sends the coins sitting on already-spent-from addresses to a fresh change address.
 async function moveBtc() {
@@ -1236,9 +1306,9 @@ async function moveBtc() {
 }
 
 // On import, use the first Ethereum account that has not exposed its key.
-async function findEthIndex(mnemonic) {
+async function findEthIndex(mnemonic, n = 'test') {
   try {
-    const seed = C.seedOf(mnemonic), r = E.ethRpc(settings.rpc.test.eth);
+    const seed = C.seedOf(mnemonic), r = E.ethRpc(settings.rpc[n].eth);
     for (let i = 0; i < 10; i++) {
       const a = E.ethAddress(C.ethPriv(seed, i)), [n, b] = await Promise.all([r.nonce(a), r.balance(a)]);
       if (n === 0n || b > 0n) return i;
@@ -1257,7 +1327,7 @@ function bindingProof() {
     mlDsa65: { publicKey: C.bytesToHex(pq.dsa.publicKey), signature: C.bytesToHex(C.pqSign(m, pq.dsa.secretKey)) },
     mlKem768: { publicKey: C.bytesToHex(pq.kem.publicKey) },
     solana: { address: W.sol, signature: base58.encode(ed25519.sign(m, W.solPriv)) },
-    ethereum: { address: W.eth, signature: E.personalSign(W.ethPriv, msg) },
+    ethereum: { address: W.eth, signature: E.personalSign(ethKey(), msg) },
   };
 }
 
@@ -1266,7 +1336,7 @@ const REQ = new URLSearchParams(location.search).get('req');
 // quick amounts in dollars, under the amount box (mainnet, where coins have a price)
 const QUICK = [5, 20, 100, 500, 2000, 10000];
 function quickHtml(a) {
-  const p = a.cg && B.px?.[a.cg];
+  const p = a.cg && pxNow()?.[a.cg];
   if (!isMain() || p == null) return '';
   const have = a.balance == null ? 0 : (Number(a.balance) / 10 ** a.decimals) * p;
   return `<div class="quick">${QUICK.map((v) => `<button type="button" data-act="quick" data-v="${v}" ${v > have ? 'disabled' : ''}>$${v >= 1000 ? v / 1000 + 'k' : v}</button>`).join('')}</div>`;
@@ -1303,7 +1373,8 @@ function readable(bytes) {
 }
 function limitCheck(checks, usdOut, unpriced) {
   if (!isMain()) return '';
-  if (unpriced) checks.push([false, 'moves a token with no price · limit not checked for it']);
+  if (unpriced && settings.limitUsd) { checks.push([false, "moves a token with no price, so your send limit can't check it · turn the limit off in SET to allow it"]); return 'NO PRICE · LIMIT ON'; }
+  if (unpriced) checks.push([false, 'moves a token with no price']);
   if (!settings.limitUsd) {
     if (usdOut == null) checks.push([false, 'no price · value unknown']);
     else if (usdOut >= 1000) checks.push([false, `${usd(usdOut)} · large send, double-check everything`]);
@@ -1327,18 +1398,26 @@ async function solPreview(txs) {
   const watch = new Map([[W.sol, { kind: 'sol' }]]);
   for (const t of toks) watch.set(t.account, { kind: 'tok', mint: t.mint, decimals: t.decimals });
   for (const [m, k] of Object.entries(KNOWN_SPL[n])) { const a = S.ataOf(W.sol, m); if (!watch.has(a)) watch.set(a, { kind: 'tok', mint: m, decimals: k.decimals }); }
-  const addrs = [...watch.keys()].slice(0, 40);
-  const pre = await r.multi(addrs);
-  const delta = new Map(), errs = []; let units = 0;
+  // every account the wallet owns is watched, 40 per simulation
+  const addrs = [...watch.keys()], chunks = [];
+  for (let i = 0; i < addrs.length; i += 40) chunks.push(addrs.slice(i, i + 40));
+  const pre = (await Promise.all(chunks.map((c) => r.multi(c)))).flat();
+  const delta = new Map(), errs = [], takeover = new Set(); let units = 0;
+  // who controls an account: the wallet's program owner; a token account's owner, delegate and close authority
+  const same = (x, y, a, b) => x && y && x.length >= b && y.length >= b ? x.slice(a, b).every((v, i) => v === y[a + i]) : true;
   for (const tx of txs) {
-    const sim = await r.simulateWith(tx, addrs);
-    if (sim.err) { errs.push(simError(sim)); continue; }
-    units += sim.unitsConsumed || 0;
-    addrs.forEach((a, i) => {
-      const w = watch.get(a), b = pre[i], c = sim.after[i];
-      const d = w.kind === 'sol' ? (c?.lamports ?? 0n) - (b?.lamports ?? 0n) : S.tokenAmountOf(c?.data) - S.tokenAmountOf(b?.data);
-      if (d !== 0n) { const k = w.kind === 'sol' ? 'sol' : w.mint; delta.set(k, (delta.get(k) || 0n) + d); }
-    });
+    for (const [ci, chunk] of chunks.entries()) {
+      const sim = await r.simulateWith(tx, chunk);
+      if (sim.err) { errs.push(simError(sim)); break; }
+      if (ci === 0) units += sim.unitsConsumed || 0;
+      chunk.forEach((a, j) => {
+        const i = ci * 40 + j, w = watch.get(a), b = pre[i], c = sim.after[j];
+        if (b && c && b.owner !== c.owner) takeover.add(w.kind === 'sol' ? 'your wallet account' : 'a token account');
+        if (w.kind === 'tok' && b && c && !(same(b.data, c.data, 32, 64) && same(b.data, c.data, 72, 108) && same(b.data, c.data, 129, 165))) takeover.add('control of a token account');
+        const d = w.kind === 'sol' ? (c?.lamports ?? 0n) - (b?.lamports ?? 0n) : S.tokenAmountOf(c?.data) - S.tokenAmountOf(b?.data);
+        if (d !== 0n) { const k = w.kind === 'sol' ? 'sol' : w.mint; delta.set(k, (delta.get(k) || 0n) + d); }
+      });
+    }
   }
   const rows = [...delta.entries()].filter(([, d]) => d !== 0n).map(([k, d]) => {
     if (k === 'sol') return { sym: 'SOL', d, decimals: 9, cg: 'solana' };
@@ -1348,12 +1427,12 @@ async function solPreview(txs) {
   let usdOut = 0, unpriced = false;
   for (const x of rows) {
     if (x.d >= 0n) continue;
-    const p = x.cg ? B.px?.[x.cg] : undefined;
+    const p = x.cg ? pxNow()?.[x.cg] : undefined;
     if (!x.cg) unpriced = true;
     else if (p == null) usdOut = null;
     else if (usdOut != null) usdOut += (Number(-x.d) / 10 ** x.decimals) * p;
   }
-  return { rows, errs, units, usdOut, unpriced };
+  return { rows, errs, units, usdOut, unpriced, takeover: [...takeover] };
 }
 
 function approveView(q, v) {
@@ -1391,22 +1470,26 @@ const APPROVE = {
     if (parsed.some((t) => !t.keys.slice(0, t.header.required).includes(W.sol))) { block = 'NOT YOUR TRANSACTION'; checks.push([false, 'this wallet is not a signer']); }
     const ins = parsed.map((t) => S.inspectTx(t, W.sol));
     for (const x of ins) { x.block.forEach((b) => checks.push([false, b])); x.warn.forEach((w) => checks.push([false, w])); if (x.block.length) block ||= 'UNSAFE · BLOCKED'; }
-    if (isMain()) B.px = await prices().catch(() => B.px ?? null);
+    if (isMain()) await freshPrices();
     const pv = await solPreview(txs);
+    if (pv.takeover.length) { checks.push([false, 'hands over ' + pv.takeover.join(' and ') + ' · this is how drainers work']); block ||= 'TAKES CONTROL · BLOCKED'; }
     if (pv.errs.length) { checks.push([false, 'simulation: ' + pv.errs[0]]); if (q.params.send) block ||= 'SIMULATION FAILED'; }
     else checks.push([true, `simulated · ${pv.units} compute units`]);
     checks.push([true, 'programs: ' + [...new Set(ins.flatMap((x) => x.programs))].join(', ')]);
     block ||= limitCheck(checks, pv.usdOut, pv.unpriced);
+    const sentSol = {}; // signed once per approval window
     return {
       title: q.params.send ? 'SIGN + SEND' : 'SIGN', mode: block ? 'quake' : 'scan', head: txs.length > 1 ? `${txs.length} transactions` : 'transaction',
       sub: q.params.send ? 'void signs and sends' : 'void signs · the site sends', body: deltaHtml(pv.rows), checks, block, hold: true,
       label: isMain() ? 'HOLD TO SIGN · REAL' : 'HOLD TO SIGN',
       approve: async () => {
-        const r = R.sol(), out = [];
-        for (const bytes of txs) {
-          const { tx, signature } = S.signWireTx(bytes, W.solPriv);
-          if (q.params.send) { await r.send(tx); addLog({ kind: 'dapp', chain: 'sol', amount: hostOf(q.origin), sym: '', id: base58.encode(signature) }); out.push(base64.encode(signature)); }
-          else out.push(base64.encode(tx));
+        const out = [];
+        for (const [i, bytes] of txs.entries()) {
+          if (q.params.send) {
+            const id = await solOnce(sentSol, 't' + i, async () => { const { tx, signature } = S.signWireTx(bytes, W.solPriv); return { tx, id: base58.encode(signature), sig: signature }; });
+            if (!sentSol['log' + i]) { sentSol['log' + i] = 1; addLog({ kind: 'dapp', chain: 'sol', amount: hostOf(q.origin), sym: '', id }); }
+            out.push(base64.encode(sentSol['t' + i].sig));
+          } else out.push(base64.encode(S.signWireTx(bytes, W.solPriv).tx));
         }
         return out;
       },
@@ -1417,7 +1500,9 @@ const APPROVE = {
     const checks = [[true, 'moves nothing · proves you own this address']]; let block = '';
     const shown = msgs.map((m) => { const s = readable(m); if (s == null) checks.push([false, 'not readable text · only sign if you trust this site']); return s ?? '0x' + C.bytesToHex(m).slice(0, 300); });
     // a "message" that is really a transaction would let a site get a transaction signed without the review
-    const looksLikeTx = msgs.some((m) => { try { S.parseTx(Uint8Array.from([1, ...new Uint8Array(64), ...m])); return true; } catch { return false; } });
+    // try every signer count: a message that needs the site's signature as well as ours still parses
+    const parses = (m, n) => { try { S.parseTx(Uint8Array.from([n, ...new Uint8Array(64 * n), ...m])); return true; } catch { return false; } };
+    const looksLikeTx = msgs.some((m) => { for (let n = 1; n <= 32; n++) if (parses(m, n)) return true; return false; });
     if (looksLikeTx) { checks.push([false, 'this message is a transaction in disguise']); block = 'LOOKS LIKE A TRANSACTION'; }
     return {
       title: 'SIGN MESSAGE', mode: block ? 'quake' : 'lens', head: 'sign a message', body: `<pre class="msg">${esc(shown.join('\n\n'))}</pre>`, checks, block, hold: true, label: 'HOLD TO SIGN',
@@ -1433,7 +1518,7 @@ const APPROVE = {
     if (siwe) { const ok = siwe[1] === hostOf(q.origin); checks.push([ok, ok ? 'sign-in for this site' : `sign-in for ${siwe[1]}, not this site`]); if (!ok) block = 'WRONG SITE'; }
     return {
       title: 'SIGN MESSAGE', mode: block ? 'quake' : 'lens', head: siwe ? 'sign in' : 'sign a message', body: `<pre class="msg">${esc(text ?? raw.slice(0, 300))}</pre>`, checks, block, hold: true, label: 'HOLD TO SIGN',
-      approve: async () => E.personalSign(W.ethPriv, bytes),
+      approve: async () => E.personalSign(ethKey(), bytes),
     };
   },
   async ethTyped(q) {
@@ -1451,7 +1536,7 @@ const APPROVE = {
     return {
       title: 'SIGN DATA', mode: block || checks.some(([ok]) => !ok) ? 'quake' : 'lens', head: String(typed.primaryType), sub: String(d.name || ''),
       body: `<pre class="msg">${esc(JSON.stringify(m, null, 1).slice(0, 1500))}</pre>`, checks, block, hold: true, label: 'HOLD TO SIGN',
-      approve: async () => E.signTypedData(W.ethPriv, typed),
+      approve: async () => E.signTypedData(ethKey(), typed),
     };
   },
   async ethTx(q) {
@@ -1460,15 +1545,15 @@ const APPROVE = {
     const to = E.checksum(t.to), value = BigInt(t.value || 0), data = t.data || '0x';
     const [cid, f, bal] = await Promise.all([r.chainId(), r.fees(), r.balance(W.eth)]);
     if (cid !== N().eth.chainId) throw new Error(`node is not ${N().eth.name}`);
-    if (isMain()) B.px = await prices().catch(() => B.px ?? null);
+    if (isMain()) await freshPrices();
     const c = E.decodeCall(data);
     const tok = [...KNOWN_ERC20[net()], ...(settings.tokens[net()] || [])].find((x) => x.addr === to.toLowerCase());
-    let usdOut = value > 0n ? (B.px?.ethereum != null ? (Number(value) / 1e18) * B.px.ethereum : null) : 0, unpriced = false;
+    let usdOut = value > 0n ? (pxNow()?.ethereum != null ? (Number(value) / 1e18) * pxNow().ethereum : null) : 0, unpriced = false;
     if (c.kind === 'approve') checks.push([false, `${c.unlimited ? 'UNLIMITED · ' : ''}lets ${short(c.spender)} spend your ${tok?.sym || 'tokens'}`]);
     else if (c.kind === 'approveAll' && c.on) checks.push([false, `gives ${short(c.operator)} ALL your nfts in this collection`]);
     else if (c.kind === 'transfer') {
       checks.push([true, `sends ${tok ? C.formatUnits(c.amount, tok.decimals, 6) + ' ' + tok.sym : 'tokens'} to ${short(c.to)}`]);
-      if (tok?.cg && B.px?.[tok.cg] != null) { if (usdOut != null) usdOut += (Number(c.amount) / 10 ** tok.decimals) * B.px[tok.cg]; } else if (tok?.cg) usdOut = null; else unpriced = true;
+      if (tok?.cg && pxNow()?.[tok.cg] != null) { if (usdOut != null) usdOut += (Number(c.amount) / 10 ** tok.decimals) * pxNow()[tok.cg]; } else if (tok?.cg) usdOut = null; else unpriced = true;
     } else if (c.kind === 'call') checks.push([true, `contract call ${c.selector}`]);
     let gas = 0n;
     try { gas = ((await r.estimateGas({ from: W.eth, to, value, data })) * 12n) / 10n; if (t.gas && BigInt(t.gas) > gas) gas = BigInt(t.gas); checks.push([true, 'simulated ok']); }
@@ -1477,15 +1562,18 @@ const APPROVE = {
     if (value + fee > bal) block ||= 'NOT ENOUGH ETH';
     checks.push([true, `max fee ${fmtC('eth', fee, 6)} ETH`]);
     block ||= limitCheck(checks, usdOut, unpriced);
+    const sentEvm = {}; // signed once per approval window
     return {
       title: 'TRANSACTION', mode: block || c.unlimited || c.kind === 'approveAll' ? 'quake' : 'scan',
       head: value > 0n ? `${fmtC('eth', value, 6)} ETH` : c.kind === 'approve' ? 'token approval' : c.kind === 'approveAll' ? 'nft approval' : 'contract call',
       sub: '→ ' + short(to), checks, block, hold: true, label: isMain() ? 'HOLD TO SIGN · REAL' : 'HOLD TO SIGN',
       approve: async () => {
-        const nonce = await r.nonce(W.eth, 'pending');
-        const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce, ...f, gas, to, value, data });
-        const id = (await r.send(raw)) || hash;
-        addLog({ kind: 'dapp', chain: 'eth', amount: hostOf(q.origin), sym: '', id });
+        const id = await evmOnce(sentEvm, 'tx', r, async () => {
+          const nonce = await r.nonce(W.eth, 'pending');
+          const { raw, hash } = E.signTransfer(ethKey(), { chainId: cid, nonce, ...f, gas, to, value, data });
+          return { raw, id: hash };
+        });
+        if (!sentEvm.logged) { sentEvm.logged = 1; addLog({ kind: 'dapp', chain: 'eth', amount: hostOf(q.origin), sym: '', id }); }
         return id;
       },
     };
@@ -1533,8 +1621,8 @@ const evmFee = () => (FEE.bps && /^0x[0-9a-fA-F]{40}$/.test(FEE.evm) ? { bps: FE
 
 async function planSwap(from, to, amount) {
   const checks = [], slip = settings.slip; let block = '';
-  if (isMain()) B.px = await prices().catch(() => B.px ?? null);
-  const usdIn = from.cg && B.px?.[from.cg] != null ? (Number(amount) / 10 ** from.decimals) * B.px[from.cg] : from.px != null ? (Number(amount) / 10 ** from.decimals) * from.px : null;
+  if (isMain()) await freshPrices();
+  const usdIn = from.cg && pxNow()?.[from.cg] != null ? (Number(amount) / 10 ** from.decimals) * pxNow()[from.cg] : from.px != null ? (Number(amount) / 10 ** from.decimals) * from.px : null;
   if (to.unknown) checks.push([false, 'buying an unknown token · check the address']);
   let p;
   if (from.chain === 'sol') {
@@ -1553,6 +1641,7 @@ async function planSwap(from, to, amount) {
       block = 'UNEXPECTED TRANSACTION'; checks.push([false, 'the swap service sent something other than a jupiter swap']);
     } else checks.push([true, 'jupiter program only']);
     const pv = await solPreview([tx]);
+    if (pv.takeover.length) { block ||= 'UNEXPECTED TRANSACTION'; checks.push([false, 'the swap would hand over ' + pv.takeover.join(' and ')]); }
     if (pv.errs.length) { block ||= 'SIMULATION FAILED'; checks.push([false, 'simulation: ' + pv.errs[0]]); }
     else checks.push([true, `simulated · ${pv.units} compute units`]);
     p = { chain: 'sol', q, tx, rows: pv.rows };
@@ -1597,20 +1686,18 @@ async function planSwap(from, to, amount) {
   return { ...p, from, to, amount, usdIn, checks, block, at: Date.now() };
 }
 async function doSwap(p) {
-  if (p.chain === 'sol') {
-    const { tx, signature } = S.signWireTx(p.tx, W.solPriv);
-    await R.sol().send(tx);
-    return base58.encode(signature);
-  }
+  p.sent ||= {};
+  if (p.chain === 'sol') return solOnce(p.sent, 'tx', async () => { const { tx, signature } = S.signWireTx(p.tx, W.solPriv); return { tx, id: base58.encode(signature) }; });
   const r = R.evm(p.chain), cid = N()[p.chain].chainId;
   if ((await r.chainId()) !== cid) throw new Error(`node is not ${N()[p.chain].name}`);
-  let nonce = await r.nonce(W.eth, 'pending');
-  for (const amt of p.approvals) {
-    const { raw } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...p.f, gas: p.approveGas, to: p.from.addr, value: 0n, data: E.erc20.approve(p.b.to, amt) });
-    await r.send(raw);
+  p.nonce ??= await r.nonce(W.eth, 'pending'); // fixed for this review: retries reuse the same nonces
+  let nonce = p.nonce;
+  for (const [i, amt] of p.approvals.entries()) {
+    const n = nonce++;
+    await evmOnce(p.sent, 'approve' + i, r, async () => { const s = E.signTransfer(ethKey(), { chainId: cid, nonce: n, ...p.f, gas: p.approveGas, to: p.from.addr, value: 0n, data: E.erc20.approve(p.b.to, amt) }); return { raw: s.raw, id: s.hash }; });
   }
-  const { raw, hash } = E.signTransfer(W.ethPriv, { chainId: cid, nonce: nonce++, ...p.f, gas: p.gas, to: p.b.to, value: p.b.value, data: p.b.data });
-  return (await r.send(raw)) || hash;
+  const n = nonce;
+  return evmOnce(p.sent, 'swap', r, async () => { const s = E.signTransfer(ethKey(), { chainId: cid, nonce: n, ...p.f, gas: p.gas, to: p.b.to, value: p.b.value, data: p.b.data }); return { raw: s.raw, id: s.hash }; });
 }
 
 // ---------- NFTs ----------
@@ -1630,6 +1717,7 @@ Object.assign(SCREENS, {
     render(`<div class="scr c"><div class="grow"></div>${hole('scan', 150)}<p class="sm mut" style="margin-top:20px">CHECKING</p><div class="grow"></div></div>`);
     const q = REQ_Q || (REQ_Q = await session.get('req:' + REQ));
     if (!q) return render(`<div class="scr c"><div class="grow"></div>${hole('dormant', 140)}<h1 style="margin-top:20px"><b>&gt;</b> request expired</h1><div class="grow"></div><button type="button" class="btn" data-act="x">[ CLOSE ]</button></div>`, { x: () => window.close() });
+    if (q.net && q.net !== net()) return approveView(q, { title: 'WRONG NETWORK', mode: 'glitch', head: 'network changed', checks: [[false, `the site asked on ${NETS[q.net].label.toLowerCase()} · void is now on ${N().label.toLowerCase()}`]], block: 'ASK AGAIN FROM THE SITE', approve() {} });
     try { approveView(q, await APPROVE[q.kind](q)); }
     catch (e) { approveView(q, { title: 'ERROR', mode: 'glitch', head: 'couldn\'t check this', checks: [[false, String(e.message || e).slice(0, 120)]], block: 'CAN\'T CHECK', approve() {} }); }
   },
@@ -1687,7 +1775,7 @@ Object.assign(SCREENS, {
       },
     });
     function bad(m) { setHole('glitch'); setErr(m); }
-    function showUsd() { const v = C.parseUnits($('#amt').value, from.decimals); const p = from.cg && B.px?.[from.cg]; $('#usdv').textContent = v && p != null ? '≈ ' + usd((Number(v) / 10 ** from.decimals) * p) : ''; }
+    function showUsd() { const v = C.parseUnits($('#amt').value, from.decimals); const p = from.cg && pxNow()?.[from.cg]; $('#usdv').textContent = v && p != null ? '≈ ' + usd((Number(v) / 10 ** from.decimals) * p) : ''; }
     $('#sf').addEventListener('change', (e) => go('swap', { ...st, from: e.target.value, amt: $('#amt').value }));
     $('#sc').addEventListener('change', (e) => go('swap', { chain: e.target.value }));
     $('#stt').addEventListener('change', (e) => { st.to = e.target.value; });
@@ -1767,7 +1855,7 @@ Object.assign(SCREENS, {
       ${p.block ? `<button type="button" class="btn" disabled>[ ${esc(p.block)} ]</button>` : holdBtn('swap', 'HOLD TO SWAP · REAL')}
     </div>`, {
       async swap() {
-        if (Date.now() - p.at > 45000) {
+        if (Date.now() - p.at > 45000 && !p.sent) { // never re-quote once something was signed
           setHole('scan'); toast('quote expired · refreshed');
           try { return go('swapReview', await planSwap(p.from, p.to, p.amount)); } catch (e) { setHole('glitch'); return setErr(e.message.slice(0, 140)); }
         }
@@ -2089,7 +2177,7 @@ Object.assign(SCREENS, {
     const pend = p.pending.map((x) => {
       const a = qvAsset(st, x), left = x.ready - now;
       return `<div class="li" style="gap:8px"><span class="k xs ${left > 0 ? 'red' : ''}" style="width:auto">${left > 0 ? span(left) : 'READY'}</span><span class="v xs" style="flex:1">${a ? fmtA(a, x.amount) + ' ' + esc(a.sym) : x.amount} → ${esc(short(x.dest))}</span>
-        ${left > 0 ? `<button type="button" class="lnk xs red" data-act="cancel" data-slot="${x.slot}" ${prior ? 'disabled' : ''}>[cancel]</button>` : `<button type="button" class="lnk xs" data-act="release" data-slot="${x.slot}">[release]</button>`}</div>`;
+        ${left > 0 ? `<button type="button" class="lnk xs red" data-act="cancel" data-slot="${x.slot}" ${prior ? 'disabled' : ''}>[cancel]</button>` : `<button type="button" class="lnk xs" data-act="release" data-slot="${x.slot}" ${prior?.kind === 'cancel' && prior.slot === x.slot ? 'disabled' : ''}>[release]</button>`}</div>`;
     }).join('');
     const priorTxt = prior && (prior.kind === 'cancel' ? 'a cancel' : `${fmtA(qvAsset(st, prior) || { decimals: 9 }, BigInt(prior.amount))} ${esc(qvAsset(st, prior)?.sym || '')} → ${esc(short(prior.dest))}`);
     shell(prior ? 'alert' : 'sealed', prior ? 'UNFINISHED' : 'SEALED', `
@@ -2157,7 +2245,7 @@ Object.assign(SCREENS, {
         delay(b) { o.delay = +b.dataset.v; go('qvNew'); },
         rec() { o.recovery = !o.recovery; go('qvNew'); },
         next() {
-          if (isMain() && o.instant && B.px?.solana == null) return setErr("can't price SOL right now · retry");
+          if (isMain() && o.instant && pxNow()?.solana == null) return setErr("can't price SOL right now · retry");
           if (o.recovery) { o.code ||= C.newRecoveryCode(); o.ask = 1 + Math.floor(Math.random() * 12); return go('qvNew', { step: 'code' }); }
           go('qvNew', { step: 'make' });
         },
@@ -2184,7 +2272,7 @@ Object.assign(SCREENS, {
     // step 'make'
     const limits = [];
     if (o.instant) {
-      const solDaily = isMain() ? BigInt(Math.floor((o.instant / B.px.solana) * 1e9)) : BigInt(o.instant) * 1_000_000_000n;
+      const solDaily = isMain() ? BigInt(Math.floor((o.instant / pxNow().solana) * 1e9)) : BigInt(o.instant) * 1_000_000_000n;
       limits.push({ mint: QV.SOL_MINT, daily: solDaily });
       for (const [m, k] of stables.slice(0, 3)) limits.push({ mint: m, daily: BigInt(o.instant) * 10n ** BigInt(k.decimals) });
     }
@@ -2325,6 +2413,8 @@ Object.assign(SCREENS, {
           } else {
             const [d] = await rpc.multi([to]);
             if (!d && amount < 890880n) throw new Error('new address needs at least 0.00089 SOL');
+            // programs and sysvars can't be written to: a payout there could never land, and the key would be stuck on it
+            if (d && /^(NativeLoader1|Sysvar1|BPFLoader)/.test(d.owner)) throw new Error("that's a program address · it can't receive SOL");
           }
           const m = { kind: 'spend', mode, dest, src: asset.token?.account || null, amount };
           if (resend && !QV.sameMessage(resend, m)) throw new Error('only the signed send can go out');
@@ -2388,10 +2478,13 @@ Object.assign(SCREENS, {
           const rmaster = QV.recoveryMaster(C.seedOf(code));
           if (!QV.recoveryControls(p, rmaster)) throw new Error("that code doesn't match this vault");
           // the recovery key signs once too: a retry must be the same action
-          const rp = M().qvRecPending?.[va];
-          if (rp && rp.rseq === String(p.rseq) && rp.action !== action) throw new Error('finish the earlier ' + (rp.action ? 'move' : 'cancel') + ' first');
-          M().qvRecPending ||= {}; M().qvRecPending[va] = { rseq: String(p.rseq), action }; await saveMeta();
-          const t = QV.recoverTx({ payer: W.sol, payerPriv: W.solPriv, program: prog, vault: va, rmaster, rseq: p.rseq, action, newMaster: qvMaster(), seq: p.seq, blockhash: await rpc.blockhash() });
+          // and its message is saved before it leaves, so a retry signs the very same bytes
+          let rp = M().qvRecPending?.[va];
+          if (rp && (rp.rseq !== String(p.rseq) || !rp.newSeq)) rp = null; // that one landed (or predates this program version)
+          if (rp && (rp.action !== action || rp.wallet !== W.sol)) throw new Error('finish the earlier ' + (rp.action ? 'move' : 'cancel') + ' first' + (rp.wallet !== W.sol ? ', from the wallet that started it' : ''));
+          const newSeq = rp ? BigInt(rp.newSeq) : action === 1 ? p.seq : 0n;
+          M().qvRecPending ||= {}; M().qvRecPending[va] = { rseq: String(p.rseq), action, newSeq: String(newSeq), wallet: W.sol }; await saveMeta();
+          const t = QV.recoverTx({ payer: W.sol, payerPriv: W.solPriv, program: prog, vault: va, rmaster, rseq: p.rseq, action, newMaster: qvMaster(), newSeq, blockhash: await rpc.blockhash() });
           await rpc.send(t.tx); await confirmSol(t.signature);
           delete M().qvRecPending[va];
           if (action === 1) await setQvAddr(va); else await saveMeta();
@@ -2456,7 +2549,7 @@ function sealExcess() {
   const v = settings.autoSeal?.[net()], sol = assetById('sol');
   if (!v || !qvAddr() || sol?.balance == null) return 0n;
   let keep;
-  if (isMain()) { if (!B.px?.solana) return 0n; keep = BigInt(Math.floor((+v / B.px.solana) * 1e9)); } else keep = C.parseUnits(v, 9);
+  if (isMain()) { if (!pxNow()?.solana) return 0n; keep = BigInt(Math.floor((+v / pxNow().solana) * 1e9)); } else keep = C.parseUnits(v, 9);
   const free = sol.balance - QV.FEE_RESERVE - 10000n - keep;
   return free > 10_000_000n ? free : 0n; // ignore dust under 0.01 SOL
 }

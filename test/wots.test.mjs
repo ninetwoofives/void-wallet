@@ -45,7 +45,7 @@ test('vault digests match the program and fit in one transaction', async () => {
   const f = (n, b) => new Uint8Array(n).fill(b);
   assert.equal(bytesToHex(QV.spendDigest(p(1), p(2), 5n, 1, p(3), f(32, 4), 1234567890n, f(41, 7))), V.spend);
   assert.equal(bytesToHex(QV.cancelDigest(p(1), p(2), 5n, 2, f(41, 7))), V.cancel);
-  assert.equal(bytesToHex(QV.recoverDigest(p(1), p(2), 3n, 1, f(41, 8), f(41, 7))), V.recover);
+  assert.equal(bytesToHex(QV.recoverDigest(p(1), p(2), 3n, 1, 5n, f(41, 8), f(41, 7))), V.recover);
   assert.equal(bytesToHex(QV.vaultId(f(41, 9), Uint8Array.of(1, 2, 3))), V.id);
   assert.equal(QV.VAULT_LEN, V.vaultLen);
   const master = W.vaultMaster(f(64, 3)), payerPriv = f(32, 5), payer = base58.encode(ed25519.getPublicKey(payerPriv));

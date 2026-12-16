@@ -1,5 +1,5 @@
 // Relays between the page's provider (inpage.js, page world) and the extension. Holds no keys.
-import { snapshot, readState, allowedOrigin } from './pagestate.js';
+import { allowedOrigin } from './pagestate.js';
 
 const origin = location.origin;
 if (allowedOrigin(origin)) {
@@ -23,8 +23,9 @@ if (allowedOrigin(origin)) {
     try { if (!port) open(); inflight.add(id); port.postMessage({ id, chain, method, params }); }
     catch { open(); port.postMessage({ id, chain, method, params }); }
   });
-  const push = async () => { try { toPage({ kind: 'state', state: snapshot(origin, await readState()) }); } catch { /* extension reloaded */ } };
-  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.pub || ch.sites || ch.settings)) push(); });
+  // public state (network, connected address) comes from the background; this script never reads storage
+  const push = async () => { try { const state = await chrome.runtime.sendMessage({ type: 'pageState' }); if (state) toPage({ kind: 'state', state }); } catch { /* extension reloaded */ } };
+  chrome.runtime.onMessage.addListener((m, sender) => { if (sender.id === chrome.runtime.id && m?.type === 'stateChanged') push(); });
   window.addEventListener('message', (e) => { if (e.source === window && e.data?.__void === 'hello') push(); });
   push();
 }

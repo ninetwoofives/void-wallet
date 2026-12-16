@@ -126,9 +126,13 @@ test('big withdrawals wait 24h and can be cancelled', { skip }, () => {
   p = t.read(); assert.equal(p.pending.length, 0); assert.equal(p.seq, 3n);
   t.warp(86400);
   assert.throws(() => t.send(exec()), /custom program error: 0xd/);
+  // cancelling a slot that's already empty still lands and rotates the key, so a
+  // cancel that was signed but lost can never lock the main key
+  t.send(QV.cancelTx({ ...t.base, seq: 3n, slot: 0, blockhash: t.bh() }));
+  p = t.read(); assert.equal(p.pending.length, 0); assert.equal(p.seq, 4n);
   // only four payouts can wait at once
-  for (let i = 0; i < 4; i++) t.send(QV.spendTx({ ...t.base, seq: 3n + BigInt(i), mode: 1, dest: bob, amount: 1000n + BigInt(i), blockhash: t.bh() }));
-  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 7n, mode: 1, dest: bob, amount: 1000n, blockhash: t.bh() })), /custom program error: 0x8/);
+  for (let i = 0; i < 4; i++) t.send(QV.spendTx({ ...t.base, seq: 4n + BigInt(i), mode: 1, dest: bob, amount: 1000n + BigInt(i), blockhash: t.bh() }));
+  assert.throws(() => t.send(QV.spendTx({ ...t.base, seq: 8n, mode: 1, dest: bob, amount: 1000n, blockhash: t.bh() })), /custom program error: 0x8/);
 });
 
 test('tokens: instant within limit (record + release), request above it, foreign accounts refused', { skip }, () => {
@@ -202,9 +206,17 @@ test('recovery code cancels a thief and hands the vault to a new phrase', { skip
   assert.equal(t.read().pending.length, 1);
   const newMaster = QV.vaultMaster(new Uint8Array(64).fill(99));
   const p = t.read();
-  t.send(QV.recoverTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, rmaster: t.rmaster, rseq: p.rseq, action: 1, newMaster, seq: p.seq, blockhash: t.bh() }));
+  const rec = QV.recoverTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, rmaster: t.rmaster, rseq: p.rseq, action: 1, newMaster, newSeq: p.seq, blockhash: t.bh() });
+  // the thief spends again before the recovery lands: the move still works, because it
+  // names the counter it hands over instead of depending on the vault's current one
+  t.send(QV.spendTx({ ...t.base, seq: p.seq, mode: 1, dest: thief, amount: SOL, blockhash: t.bh() }));
+  assert.equal(t.read().seq, p.seq + 1n);
+  // a retry signs the very same message: same one-time signature
+  const again = QV.recoverTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, rmaster: t.rmaster, rseq: p.rseq, action: 1, newMaster, newSeq: p.seq, blockhash: t.bh() });
+  assert.deepEqual(QV.programIxs(again.tx, PROG).ixs[0].data, QV.programIxs(rec.tx, PROG).ixs[0].data);
+  t.send(again); // the retry lands (the first copy's blockhash is gone by now)
   const q = t.read();
-  assert.equal(q.pending.length, 0); assert.equal(q.rseq, 1n);
+  assert.equal(q.pending.length, 0); assert.equal(q.rseq, 1n); assert.equal(q.seq, p.seq);
   assert.ok(!QV.controls(q, t.master)); assert.ok(QV.controls(q, newMaster)); assert.ok(QV.recoveryControls(q, t.rmaster));
   t.warp(2 * 86400);
   assert.throws(() => t.send(QV.executeTx({ payer: t.payer, payerPriv: t.payerPriv, program: PROG, vault: t.vault, dest: thief, slot: 0, blockhash: t.bh() })), /custom program error: 0xd/);

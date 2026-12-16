@@ -25,9 +25,13 @@ a **time lock** (up to 30 days) for everything above it, and an optional
   token account, mint, token program, then any transfer-hook accounts. Pays
   with TransferChecked, so Token-2022 transfer-fee tokens work.
 - **cancel** `[3][slot][next key 41][signature 849]` – the main key drops a request.
-- **recover** `[4][action][new key 41][next recovery key 41][signature 849]` –
+  Cancelling a slot that is already empty still succeeds and rotates the key, so a
+  signed cancel that arrives late can't lock the main key.
+- **recover** `[4][action][new seq u64][new key 41][next recovery key 41][signature 849]` –
   the recovery key cancels every request (action 0) and can also hand the
-  vault to a new main key (action 1).
+  vault to a new main key (action 1), starting at the counter `new seq` named in the
+  signed message. Spends that land in between don't change the message, so a retry
+  signs exactly the same bytes.
 
 Custom errors: 1 bad signature, 4 not enough, 5 wrong vault address,
 7 over today's instant amount, 8 no free request slot, 9 still time-locked,
