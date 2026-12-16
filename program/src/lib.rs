@@ -99,8 +99,8 @@ pub fn spend_digest(program: &Pubkey, vault: &Pubkey, seq: u64, mode: u8, dest: 
 pub fn cancel_digest(program: &Pubkey, vault: &Pubkey, seq: u64, slot: u8, next: &[u8]) -> [u8; 32] {
     keccak(&[DOMAIN_CANCEL, program.as_ref(), vault.as_ref(), &seq.to_le_bytes(), &[slot], next])
 }
-pub fn recover_digest(program: &Pubkey, vault: &Pubkey, rseq: u64, action: u8, new_vk: &[u8], next_rvk: &[u8]) -> [u8; 32] {
-    keccak(&[DOMAIN_RECOVER, program.as_ref(), vault.as_ref(), &rseq.to_le_bytes(), &[action], new_vk, next_rvk])
+pub fn recover_digest(program: &Pubkey, vault: &Pubkey, rseq: u64, action: u8, new_seq: u64, new_vk: &[u8], next_rvk: &[u8]) -> [u8; 32] {
+    keccak(&[DOMAIN_RECOVER, program.as_ref(), vault.as_ref(), &rseq.to_le_bytes(), &[action], &new_seq.to_le_bytes(), new_vk, next_rvk])
 }
 
 /// Vault id: keccak(first key ‖ settings), settings = create data after the bump.
@@ -368,22 +368,29 @@ fn cancel(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     verify(&v[off::VK..off::VK + VK], &cancel_digest(id, vault.key, seq, slot, next), sig)?;
     put(&mut v, off::VK, next);
     put(&mut v, off::SEQ, &(seq + 1).to_le_bytes());
+    // An empty slot (the request already paid out, or recovery cleared it) is not an
+    // error: the signature is spent either way, so the key must still rotate. Failing
+    // here would undo the rotation and leave a signed cancel that can never land.
     let at = off::PENDING + slot as usize * off::PENDING_LEN;
-    if v[at] != 1 {
-        return Err(err(code::EMPTY_SLOT));
-    }
     v[at..at + off::PENDING_LEN].fill(0);
     Ok(())
 }
 
-// [4][action: 0 cancel all, 1 cancel all + new main key][new vk 41][next recovery vk 41][signature 849]
+// [4][action: 0 cancel all, 1 cancel all + new main key][new seq u64][new vk 41][next recovery vk 41][signature 849]
+// A move sets both the key and its counter from the signed message, so the message
+// doesn't depend on spends that land meanwhile, and a retry signs the very same bytes.
 fn recover(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let [vault, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
     check_vault(id, vault)?;
-    if data.len() != 1 + VK + VK + SIG || data[0] > 1 {
+    if data.len() != 1 + 8 + VK + VK + SIG || data[0] > 1 {
         return Err(ProgramError::InvalidInstructionData);
     }
-    let (action, new_vk, next_rvk, sig) = (data[0], &data[1..1 + VK], &data[1 + VK..1 + 2 * VK], &data[1 + 2 * VK..]);
+    let action = data[0];
+    let new_seq = u64::from_le_bytes(data[1..9].try_into().unwrap());
+    let (new_vk, next_rvk, sig) = (&data[9..9 + VK], &data[9 + VK..9 + 2 * VK], &data[9 + 2 * VK..]);
+    if action == 0 && (new_seq != 0 || new_vk.iter().any(|&b| b != 0)) {
+        return Err(ProgramError::InvalidInstructionData);
+    }
     VerifyingKey::ref_from_bytes(next_rvk).map_err(|_| ProgramError::InvalidInstructionData)?;
     if action == 1 {
         VerifyingKey::ref_from_bytes(new_vk).map_err(|_| ProgramError::InvalidInstructionData)?;
@@ -393,12 +400,13 @@ fn recover(id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult 
         return Err(err(code::NO_RECOVERY));
     }
     let rseq = u64_at(&v, off::RSEQ);
-    verify(&v[off::RVK..off::RVK + VK], &recover_digest(id, vault.key, rseq, action, new_vk, next_rvk), sig)?;
+    verify(&v[off::RVK..off::RVK + VK], &recover_digest(id, vault.key, rseq, action, new_seq, new_vk, next_rvk), sig)?;
     put(&mut v, off::RVK, next_rvk);
     put(&mut v, off::RSEQ, &(rseq + 1).to_le_bytes());
     v[off::PENDING..off::LEN].fill(0);
     if action == 1 {
         put(&mut v, off::VK, new_vk);
+        put(&mut v, off::SEQ, &new_seq.to_le_bytes());
     }
     Ok(())
 }

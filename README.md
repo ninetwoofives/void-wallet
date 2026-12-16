@@ -1,4 +1,4 @@
-# Void Wallet (v0.8.0)
+# Void Wallet (v0.8.1)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -43,7 +43,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Bitcoin | BIP-84 native SegWit (`bc1q…`). A fresh receive address each time, change to a fresh address, fee from mempool.space |
 | Post-quantum keys | ML-DSA-65 and ML-KEM-768, derived from the phrase. A signed proof file links them to your SOL, ETH and BTC addresses |
 | Shield | ETH: once the key has signed on-chain, moves tokens and ETH to the next unused key. BTC: sweeps coins sitting on addresses that have already spent. SOL: flagged only (see limits) |
-| Before you sign | Each send is simulated on the node first (Solana `simulateTransaction`, Ethereum `eth_estimateGas`). Also checks the address, flags first-time and lookalike addresses, warns on unknown tokens, and on mainnet checks the USD send limit |
+| Before you sign | Each send is simulated on the node first (Solana `simulateTransaction`, Ethereum `eth_estimateGas`). Also checks the address, flags first-time and lookalike addresses, warns on unknown tokens, and on mainnet checks the USD send limit. With a limit set, a token with no fresh price (under 5 minutes old) can't be sent until you turn the limit off. Tokens sent to a token's own contract are blocked; other contract addresses get a warning |
 | Quick amounts | $5 · $20 · $100 · $500 · $2k · $10k buttons fill the amount on mainnet. You can always type any amount |
 | Send limit | A per-send USD cap on mainnet: $100 (default), $500, $2k, $10k or off. Turning it off needs a tick and a hold; sends over $1,000 still get a warning. Fees are per send, so one big send costs no more than a small one |
 | Burn | Its own BURN tab: coins, tokens and NFTs in one list. Solana tokens and NFTs are burned by the token program (supply goes down); burning all of one closes its account and returns ~0.002 SOL rent. SOL goes to the incinerator (`1nc1nerator…`), ETH, ERC-20 and ERC-721 to `0x…dEaD`, BTC into an `OP_RETURN` output that can never be spent. Needs the word BURN typed and a hold; the send limit doesn't apply because nothing can be taken by anyone |

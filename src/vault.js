@@ -97,8 +97,8 @@ export const spendDigest = (program, vault, seq, mode, dest, src, amount, next) 
   keccak_256(concatBytes(utf8ToBytes('void-vault/v2/spend'), d58(program), d58(vault), u64le(seq), Uint8Array.of(mode), d58(dest), src, u64le(amount), next));
 export const cancelDigest = (program, vault, seq, slot, next) =>
   keccak_256(concatBytes(utf8ToBytes('void-vault/v2/cancel'), d58(program), d58(vault), u64le(seq), Uint8Array.of(slot), next));
-export const recoverDigest = (program, vault, rseq, action, newVk, nextRvk) =>
-  keccak_256(concatBytes(utf8ToBytes('void-vault/v2/recover'), d58(program), d58(vault), u64le(rseq), Uint8Array.of(action), newVk, nextRvk));
+export const recoverDigest = (program, vault, rseq, action, newSeq, newVk, nextRvk) =>
+  keccak_256(concatBytes(utf8ToBytes('void-vault/v2/recover'), d58(program), d58(vault), u64le(rseq), Uint8Array.of(action), u64le(newSeq), newVk, nextRvk));
 
 // ---------- instructions ----------
 const tokenKeys = (t) => (t ? [k(t.account, false, true), k(t.program, false, false)] : []);
@@ -111,7 +111,7 @@ export const vix = {
   execute: (program, vault, dest, slot, token) => ({ programId: program,
     keys: [k(vault, false, true), k(dest, false, true), ...(token ? [k(token.account, false, true), k(token.mint, false, false), k(token.program, false, false)] : [])], data: Uint8Array.of(2, slot) }),
   cancel: (program, vault, slot, next, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(3, slot), next, sig) }),
-  recover: (program, vault, action, newVk, nextRvk, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(4, action), newVk, nextRvk, sig) }),
+  recover: (program, vault, action, newSeq, newVk, nextRvk, sig) => ({ programId: program, keys: [k(vault, false, true)], data: concatBytes(Uint8Array.of(4, action), u64le(newSeq), newVk, nextRvk, sig) }),
 };
 
 /** A token held by the vault: its account (the vault's ATA) and token program. */
@@ -177,12 +177,15 @@ export function executeTx({ payer, payerPriv, program, vault, dest, slot, token 
   return build(payer, payerPriv, [vix.execute(program, vault, dest, slot, token)], blockhash);
 }
 /** action 0: cancel every request. 1: also hand the vault to `newMaster` (a new phrase). */
-export function recoverTx({ payer, payerPriv, program, vault, rmaster, rseq, action, newMaster = null, seq = 0n, blockhash }) {
-  const newVk = action === 1 ? mainKey(newMaster, seq).vk : new Uint8Array(VK);
+// newSeq: the counter the new key starts at (a move only). It's in the signed
+// message, so keep it with the pending recovery and reuse it on any retry.
+export function recoverTx({ payer, payerPriv, program, vault, rmaster, rseq, action, newMaster = null, newSeq = 0n, blockhash }) {
+  const ns = action === 1 ? BigInt(newSeq) : 0n;
+  const newVk = action === 1 ? mainKey(newMaster, ns).vk : new Uint8Array(VK);
   const nextRvk = recoveryKey(rmaster, BigInt(rseq) + 1n).vk;
-  const digest = recoverDigest(program, vault, rseq, action, newVk, nextRvk);
+  const digest = recoverDigest(program, vault, rseq, action, ns, newVk, nextRvk);
   const sig = W.signOnce(recoveryKey(rmaster, rseq), digest);
-  return build(payer, payerPriv, [vix.recover(program, vault, action, newVk, nextRvk, sig)], blockhash);
+  return { ...build(payer, payerPriv, [vix.recover(program, vault, action, ns, newVk, nextRvk, sig)], blockhash), intent: { rseq: String(rseq), action, newSeq: String(ns) } };
 }
 
 // ---------- reading our own instructions back from transactions ----------

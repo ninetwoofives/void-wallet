@@ -183,7 +183,7 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
     // simulates a website's transaction and returns the listed accounts as they would be afterwards
     simulateWith: async (tx, addrs) => {
       const v = (await call('simulateTransaction', [base64.encode(tx), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed', accounts: { encoding: 'base64', addresses: addrs } }])).value;
-      return { ...v, after: (v.accounts || []).map((a) => (a ? { lamports: BigInt(a.lamports), data: base64.decode(a.data[0]) } : null)) };
+      return { ...v, after: (v.accounts || []).map((a) => (a ? { lamports: BigInt(a.lamports), data: base64.decode(a.data[0]), owner: a.owner } : null)) };
     },
     accountOwner: async (addr) => (await call('getAccountInfo', [addr, { encoding: 'base64', commitment: 'confirmed' }])).value?.owner ?? null,
     priorityFee: async () => {

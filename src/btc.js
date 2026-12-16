@@ -70,8 +70,12 @@ export function esplora(base, fetchFn = (...a) => fetch(...a)) {
     utxos: (a) => get(`/address/${a}/utxo`),
     status: (txid) => get(`/tx/${txid}/status`),
     async feeRate() {
-      try { const f = await get('/v1/fees/recommended'); return f.halfHourFee || f.fastestFee; }
-      catch { const f = await get('/fee-estimates'); return Math.ceil(f['3'] || f['6'] || 2); }
+      let v;
+      try { const f = await get('/v1/fees/recommended'); v = f.halfHourFee || f.fastestFee; }
+      catch { const f = await get('/fee-estimates'); v = Math.ceil(f['3'] || f['6'] || 2); }
+      // a broken or hostile fee API could make every send pay a fortune: refuse silly rates
+      if (!(v > 0) || v > 1000) throw new Error(`bitcoin fee rate looks wrong (${v} sat/vB)`);
+      return v;
     },
     async broadcast(txHex) {
       const r = await fetchFn(base + '/tx', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: txHex });
