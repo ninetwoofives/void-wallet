@@ -73,7 +73,7 @@ const SLABS = [[-3, '#2a2a2a'], [-6, '#1e1e1e'], [-9, '#161616'], [-12, '#101010
 // the black hole look: glow, spinning accretion ring and orbiting sparks around
 // the door; inside, a vortex the coins fall into
 const HALO = `<div class="vh" aria-hidden="true"><i class="g"></i><i class="ring"></i><i class="orb">${'<b></b>'.repeat(6)}</i><i class="orb o2">${'<b></b>'.repeat(4)}</i></div>`;
-const VORTEX = `<div class="vx" aria-hidden="true"><i class="disk"></i><i class="disk d2"></i><i class="core"></i></div>`;
+const VORTEX = `<div class="vx" aria-hidden="true"><i class="disk"></i><i class="disk d2"></i><i class="core"></i><div class="bh m-swallow"></div></div>`;
 const parts = { clamps: clamps(), wall: wall(), inside: inside(), door: doorLayer() };
 
 /** The whole door; `state` is one of sealed open empty alert none (motion is played separately). */

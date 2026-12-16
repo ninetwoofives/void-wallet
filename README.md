@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.8.3)
+# Void Wallet (v0.9.0)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -59,6 +59,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
 | Receive into the vault | RECV has a VAULT tab with the vault's address and QR code |
 | Trade | TRADE tab: top, trending and most-traded Solana tokens, search by name, ticker or address, price with 5m/1h/6h/24h moves, market cap, liquidity, volume, holders and plain safety notes (verified, fixed supply, can't be frozen, liquidity, holder concentration). BUY and SELL open a Jupiter swap. Data from Jupiter's token API; token icons aren't loaded so no third-party image host sees you |
 | Motion | Warp starfield, screens that fly in with a scan line, numbers that decode, glitch hover on buttons, a charging hold button, and black-hole changes that cross-fade with a shockwave. The vault door wears the black hole: spinning accretion ring and sparks around the door, a vortex with orbiting coins inside. SET → animations turns it off; the system's reduce-motion setting is respected |
+| Black hole | Ray-traced live on the GPU (WebGL2): each pixel follows a light ray through curved spacetime, so the disk behind the hole bends over and under it, the photon ring and shadow sit where physics puts them, starlight is lensed, and the side spinning toward you is Doppler-brightened. The 20 moods are changes inside that simulation (jets, a pulsar beam, orbiting bodies, a star torn apart, gravitational-wave ripples, Hawking sparks…). Resolution and frame rate drop automatically on slow or software graphics; without WebGL2 the older CSS hole is used. |
 | Auto-lock | 5, 15 or 60 minutes. The unlocked key lives in `chrome.storage.session` and is gone when the browser closes |
 
 ## Limits
