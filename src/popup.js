@@ -9,6 +9,7 @@ import * as CL from './chainlink.js';
 import * as NFT from './nft.js';
 import * as SW from './swap.js';
 import { FEE, feePct } from './fee.js';
+import { logoSvg } from './logo.js';
 import * as QV from './vault.js';
 import { vaultDoor, playDoor, playStack, spinDial } from './vaultdoor.js';
 import qrcode from 'qrcode-generator';
@@ -16,7 +17,7 @@ import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -239,7 +240,7 @@ const SCREENS = {
       <div class="top"><span class="sm">v${VERSION}</span><span class="sm">SOL · ETH · BTC</span></div>
       <div class="grow" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px">
         ${hole('idle', 200)}
-        <div style="text-align:center"><p class="logo">VOID <i>//</i> <span class="mut" style="font-weight:400">wallet</span></p><p class="mut" style="margin:8px 0 0;letter-spacing:1px">quantum-proof. private. yours.</p></div>
+        <div style="text-align:center"><p class="logo brand" style="justify-content:center">${logoSvg({ size: 34, spin: true })}VOID <i>//</i> <span class="mut" style="font-weight:400">wallet</span></p><p class="mut" style="margin:8px 0 0;letter-spacing:1px">quantum-proof. private. yours.</p></div>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         <button type="button" class="btn" data-go="pw" data-arg="create">[ CREATE WALLET ]</button>
@@ -393,7 +394,7 @@ const SCREENS = {
     render(`<form class="scr c" data-form="unlock" autocomplete="off">
       <div class="grow"></div>
       ${hole('dormant', 180)}
-      <p class="mini" style="margin:24px 0 0">VOID <i>//</i></p>
+      <p class="mini brand" style="margin:24px 0 0">${logoSvg({ size: 20, spin: true })}VOID <i>//</i></p>
       <input class="in" id="pw" type="password" placeholder="password" aria-label="Password" autofocus style="margin-top:22px;text-align:center">
       ${err()}
       <button class="btn" style="margin-top:4px">[ UNLOCK ]</button>
@@ -445,10 +446,13 @@ const SCREENS = {
       return `<button type="button" class="li btnrow" data-go="send" data-arg="${esc(a.id)}" style="min-height:42px"><span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v ${red ? 'red' : ''}">${esc(t)}</span><span style="font-size:13px">${amt}</span></button>`;
     }).join('');
     render(`<div class="scr" style="padding-bottom:10px">
-      <div class="top"><span class="mini">VOID <i>//</i> <span class="xs ${isMain() ? 'red' : 'mut'}" style="letter-spacing:2px;font-weight:400">${isMain() ? 'MAIN' : 'TEST'}</span></span><span style="display:flex;gap:14px"><button type="button" class="lnk ${ex.score < 100 ? 'red' : ''}" data-go="shield">[${ex.score}]</button><button type="button" class="lnk" data-act="lockNow">[ lock ]</button></span></div>
-      <div style="margin-top:2px">${hole(mode, 120)}</div>
-      ${isMain() ? `<button type="button" class="big" data-act="hide" style="margin:6px auto 0;display:block;font-size:26px">${hideBal ? '$ ••••' : B.px ? usd(total) : '$ …'}</button>` : ''}
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><span class="sm mut">${isMain() ? 'MAINNET · REAL MONEY' : 'TESTNET · NO VALUE'}</span><button type="button" class="lnk sm" data-act="hide">[ ${hideBal ? 'show' : 'hide'} ]</button></div>
+      <div class="top"><span class="mini brand">${logoSvg({ size: 22, spin: true })}VOID <i>//</i> <span class="xs ${isMain() ? 'red' : 'mut'}" style="letter-spacing:2px;font-weight:400">${isMain() ? 'MAIN' : 'TEST'}</span></span><span style="display:flex;gap:14px"><button type="button" class="lnk ${ex.score < 100 ? 'red' : ''}" data-go="shield">[${ex.score}]</button><button type="button" class="lnk" data-act="lockNow">[ lock ]</button></span></div>
+      <div style="margin-top:0">${hole(mode, 104)}</div>
+      <div class="vcard">
+        <div class="vc-top"><span>VOID <i>//</i> WALLET</span><span class="${isMain() ? 'red' : ''}">${isMain() ? 'MAINNET' : 'TESTNET'}</span></div>
+        <button type="button" class="vc-num" data-act="hide">${isMain() ? (hideBal ? '$ ••••' : pxNow() ? usd(total) : '$ …') : `${B.assets.filter((a) => a.balance > 0n).length} <small>coins · test only</small>`}</button>
+        <div class="vc-band"><span>${isMain() ? 'REAL MONEY · UNAUDITED' : 'NO VALUE · PRACTICE'}</span><button type="button" class="lnk" data-act="hide">[ ${hideBal ? 'show' : 'hide'} ]</button></div>
+      </div>
       <div class="list" style="margin-top:4px">${rows}</div>
       ${ex.fixes.length ? `<button type="button" class="lnk red xs" data-go="shield" style="display:flex;justify-content:space-between;margin-top:10px"><span>! ${ex.fixes.length} exposed key${ex.fixes.length > 1 ? 's' : ''}</span><span>[ fix ]</span></button>` : ''}
       ${sealExcess() > 0n ? `<button type="button" class="lnk xs" data-act="seal" style="display:flex;justify-content:space-between;margin-top:8px"><span>&gt; ${sol9(sealExcess(), 3)} SOL over your ${esc(sealTxt())}</span><span class="red">[ seal it ]</span></button>` : ''}

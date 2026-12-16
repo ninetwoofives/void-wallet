@@ -216,3 +216,24 @@ pre.msg{margin:12px 0 0;padding:10px 12px;max-height:150px;overflow:auto;backgro
 .bh-wave{position:absolute;border-radius:50%;border:1.5px solid #ff5c6b;box-shadow:0 0 14px #ff3344,inset 0 0 10px rgba(255,51,68,.5);pointer-events:none}
 .burnto{display:flex;flex-direction:column;gap:2px;margin-top:16px;padding:12px;border:1px solid var(--line);background:var(--panel)}
 .sec{margin:4px 0 6px;font-size:10px;letter-spacing:2px;color:var(--mut)}
+
+/* ---------- VOID // skin look: brand mark + gradient card ---------- */
+.brand{display:inline-flex;align-items:center;gap:8px}
+.vlogo{flex:none;overflow:visible}
+.vlogo.glow{filter:drop-shadow(0 0 3px rgba(255,51,68,.55))}
+.vlogo .vspin{transform-origin:0 0;transform-box:view-box}
+body.anim .vlogo.spin .vspin{animation:vlSpin 9s linear infinite}
+body.anim .vlogo.spin.glow{animation:vlGlow 3.2s ease-in-out infinite}
+@keyframes vlSpin{to{transform:rotate(-360deg)}}
+@keyframes vlGlow{50%{filter:drop-shadow(0 0 7px rgba(255,51,68,.9))}}
+.vcard{position:relative;flex:none;margin-top:2px;padding:10px 14px 8px;border:1px solid rgba(255,51,68,.45);overflow:hidden;
+  background:linear-gradient(115deg,#000 0%,#1c0206 26%,#8e0d1c 52%,#1c0206 76%,#000 100%);background-size:260% 100%;background-position:30% 0}
+body.anim .vcard{animation:vcShift 10s ease-in-out infinite alternate}
+@keyframes vcShift{from{background-position:0 0}to{background-position:100% 0}}
+.vcard::after{content:'';position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}
+.vc-top,.vc-band{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:center;font-size:9px;letter-spacing:2px;color:rgba(230,230,230,.7)}
+.vc-top i{font-style:normal;color:var(--red)}
+.vc-num{position:relative;z-index:1;display:block;width:100%;text-align:left;background:none;border:0;padding:0;margin:4px 0 2px;color:var(--txt);font:500 24px var(--mono);letter-spacing:1px;cursor:pointer}
+.vc-num small{font-size:10px;letter-spacing:1.5px;color:rgba(230,230,230,.6);font-weight:400}
+.vc-band{border-top:1px solid rgba(255,51,68,.35);padding-top:5px;margin-top:2px}
+.vc-band .lnk{font-size:9px;letter-spacing:2px;color:rgba(230,230,230,.7)}
