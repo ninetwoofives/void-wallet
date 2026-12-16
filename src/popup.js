@@ -16,8 +16,9 @@ import qrcode from 'qrcode-generator';
 import { base58, base64 } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.8.3';
+const VERSION = '0.9.0';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -113,10 +114,12 @@ async function lock() {
 const INNER = '<div class="g"></div><div class="r"></div><div class="p"><div class="d"></div></div><div class="bm"></div><div class="j"></div><div class="h"></div><div class="p f"><div class="d"></div></div><div class="o"><div class="oi"><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="o o2"><div class="oi"><i></i><i></i><i></i><i></i></div></div><div class="w"><i></i><i></i><i></i></div><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="k"></div><div class="t"></div><div class="n"></div>';
 const bhDiv = (mode, size, id = '') => `<div ${id ? `id="${id}"` : ''} class="bh m-${mode}" aria-hidden="true" style="width:${size}px;height:${size}px">${INNER}</div>`;
 const hole = (mode, size) => `<button type="button" class="bh-tap" data-act="tapHole" aria-label="Black hole: tap for the next animation">${bhDiv(mode, size, 'hole')}</button>`;
-function setHole(mode) { const h = $('#hole'); if (h && h.className !== 'bh m-' + mode) morphHole(h, mode); }
+function setHole(mode) { const h = $('#hole'); if (h && holeMode() !== mode) morphHole(h, mode); }
 // the old look swells and fades while the new one spins in, with a shockwave
 function morphHole(h, mode, wave = false) {
-  const was = h.className; h.className = 'bh m-' + mode;
+  const was = h.className;
+  if (h.classList.contains('gl')) { h.className = was.replace(/\bm-\w+/, 'm-' + mode); if (wave) pulseHole(h); return; }   // the simulation blends moods itself
+  h.className = 'bh m-' + mode;
   if (!motionOn() || !h.animate || !h.isConnected) return;
   const box = h.parentElement; if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
   const ghost = h.cloneNode(true); ghost.removeAttribute('id'); ghost.className = was;
@@ -194,8 +197,9 @@ function holdStart(btn) {
   const fill = btn.querySelector('.fill'); let p = 0;
   const before = holeMode(); setHole('tidal');
   clearInterval(holdT); btn.classList.add('holding');
+  const t0 = performance.now();   // real elapsed time, so a busy page can't stretch or shrink the hold
   holdT = setInterval(() => {
-    p += 5; fill.style.width = p + '%';
+    p = Math.min(100, (performance.now() - t0) / 12); fill.style.width = p + '%';
     if (p >= 100) {
       clearInterval(holdT); holdT = null; fill.style.width = '0'; btn.classList.remove('holding');
       // one run at a time: a second hold while this one signs or sends does nothing
@@ -2582,7 +2586,7 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
   [vault, meta, settings] = await Promise.all([local.get('vault'), local.get('meta'), local.get('settings')]);
   settings = { lockMin: 15, net: 'test', limitUsd: 100, tokens: { test: [], main: [] }, slip: 50, jupKey: '', nftImages: false, nfts: { test: [], main: [] }, vaultProgram: { test: '', main: '' }, autoSeal: { test: '', main: '' }, ...(settings || {}) };
   settings.vaultProgram ||= { test: '', main: '' };
-  setMotion();
+  setMotion(); startHoles(motionOn);
   // v0.2 kept one set of testnet nodes
   if (!settings.rpc || settings.rpc.sol) settings.rpc = { test: { ...DEFAULT_RPC('test'), ...(settings.rpc?.sol ? { sol: settings.rpc.sol, eth: settings.rpc.eth } : {}) }, main: DEFAULT_RPC('main') };
   for (const n of ['test', 'main']) settings.rpc[n] = { ...DEFAULT_RPC(n), ...settings.rpc[n] };

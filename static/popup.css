@@ -237,3 +237,11 @@ body.anim .vcard{animation:vcShift 10s ease-in-out infinite alternate}
 .vc-num small{font-size:10px;letter-spacing:1.5px;color:rgba(230,230,230,.6);font-weight:400}
 .vc-band{border-top:1px solid rgba(255,51,68,.35);padding-top:5px;margin-top:2px}
 .vc-band .lnk{font-size:9px;letter-spacing:2px;color:rgba(230,230,230,.7)}
+/* v0.9: the ray-traced black hole (src/blackhole.js) replaces the CSS layers when WebGL2 is there */
+.bh .bhc{position:absolute;left:-25%;top:-25%;width:150%;height:150%;pointer-events:none;border-radius:0;margin:0}
+.bh.gl{animation:none !important;filter:none !important}
+.bh.gl>div{display:none}
+.vd .vx .bh{position:absolute;inset:0;width:100%;height:100%}
+.vd .vx .bh .bhc{left:0;top:0;width:100%;height:100%;border-radius:50%}
+.vd .vx:has(.bh.gl){background:none}
+.vd .vx:has(.bh.gl)>i{display:none}
