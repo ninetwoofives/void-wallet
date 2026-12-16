@@ -18,7 +18,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.10.0';
+const VERSION = '0.10.1';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -188,6 +188,32 @@ function go(name, a) {
   screen = name; arg = a;
   window.scrollTo(0, 0);
   SCREENS[name](a);
+  if (!vault) { if (name === 'welcome') dropDraft(); else keepDraft(); }
+}
+
+// ---------- wallet creation survives the popup closing ----------
+// Chrome closes the popup whenever you click somewhere else. The step you are on
+// (phrase and password included) is kept in chrome.storage.session: held in memory
+// only, readable by this extension's own pages, gone when the browser closes, and
+// dropped once the vault is sealed, when you go back to the start, or after 30 minutes.
+const ONBOARD = ['pw', 'forge', 'phrase', 'confirm', 'sealing'], DRAFT_MS = 30 * 60e3;
+function keepDraft() { if (!vault && F && ONBOARD.includes(screen)) session.set('draft', { F, screen, at: Date.now() }).catch(() => {}); }
+function dropDraft() { session.del('draft').catch(() => {}); }
+async function resumeDraft() {
+  const d = await session.get('draft');
+  if (!d?.F?.mode || !ONBOARD.includes(d.screen) || Date.now() - d.at > DRAFT_MS) { if (d) dropDraft(); return false; }
+  F = d.F;
+  const to = d.screen === 'forge' ? (F.mnemonic ? 'phrase' : 'pw') : d.screen === 'sealing' ? (F.pw && F.mnemonic ? 'sealing' : 'pw') : d.screen;
+  go(to);
+  return true;
+}
+// In the toolbar popup, creating or importing opens a full tab (as Phantom does),
+// so writing the words down or switching windows can't close it.
+const POPUP = new URLSearchParams(location.search).has('popup') && !!globalThis.chrome?.tabs;
+const FULL = new URLSearchParams(location.search).get('full');
+function openFull(what) {
+  chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?full=' + what) });
+  window.close();
 }
 
 // ---------- holding a button (sign, move, wipe) ----------
@@ -252,11 +278,11 @@ const SCREENS = {
         <div style="text-align:center"><p class="logo brand" style="justify-content:center">${logoSvg({ size: 34, spin: true })}VOID <i>//</i> <span class="mut" style="font-weight:400">wallet</span></p><p class="mut" style="margin:8px 0 0;letter-spacing:1px">quantum-proof. private. yours.</p></div>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <button type="button" class="btn" data-go="pw" data-arg="create">[ CREATE WALLET ]</button>
-        <div class="row2"><button type="button" class="btn small" data-go="import">[ IMPORT ]</button><button type="button" class="btn small" data-go="why" data-arg="welcome">[ WHY VOID? ]</button></div>
+        <button type="button" class="btn" ${POPUP ? 'data-act="full" data-w="create"' : 'data-go="pw" data-arg="create"'}>[ CREATE WALLET ]</button>
+        <div class="row2"><button type="button" class="btn small" ${POPUP ? 'data-act="full" data-w="import"' : 'data-go="import"'}>[ IMPORT ]</button><button type="button" class="btn small" data-go="why" data-arg="welcome">[ WHY VOID? ]</button></div>
         ${PREVIEW ? '<button type="button" class="lnk xs" data-act="skip" style="margin-top:6px">[ SKIP · DEMO ]</button>' : ''}
       </div>
-    </div>`, PREVIEW ? { skip() { F = { mode: 'create', mnemonic: C.newMnemonic(), pw: 'demo' }; toast('password: demo'); go('sealing'); } } : {});
+    </div>`, { full(b) { openFull(b.dataset.w); }, ...(PREVIEW ? { skip() { F = { mode: 'create', mnemonic: C.newMnemonic(), pw: 'demo' }; toast('password: demo'); go('sealing'); } } : {}) });
   },
 
   why(back) { whySheet(back || (W ? 'settings' : 'welcome')); },
@@ -307,7 +333,7 @@ const SCREENS = {
     await sleep(250);
     F.mnemonic = C.newMnemonic(); mark(0); await sleep(250); mark(1); await sleep(50);
     const pq = C.pqKeys(C.seedOf(F.mnemonic)); mark(2); await sleep(250); mark(3);
-    F.fp = C.fingerprint(pq.dsa.publicKey);
+    F.fp = C.fingerprint(pq.dsa.publicKey); keepDraft();
     await sleep(500);
     if (screen === 'forge') go('phrase');
   },
@@ -393,7 +419,7 @@ const SCREENS = {
     vault = blob; meta = freshMeta(); settings.net = 'test'; await local.set('settings', settings);
     if (F.mode === 'import') for (const n of ['test', 'main']) meta[n].ethIndex = await findEthIndex(F.mnemonic, n);
     await local.set('vault', vault); await saveMeta();
-    W = makeWallet(F.mnemonic); F = null;
+    W = makeWallet(F.mnemonic); F = null; dropDraft();
     await startSession(key);
     setHole('bloom'); await sleep(900);
     go('home');
@@ -2606,7 +2632,16 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
   for (const n of ['test', 'main']) settings.rpc[n] = { ...DEFAULT_RPC(n), ...settings.rpc[n] };
   if (meta && meta.v !== 2) meta = { ...freshMeta(), test: { ethIndex: meta.ethIndex || 0, book: meta.book || [], log: meta.log || [] } };
   if (!vault && REQ) return noWallet();
-  if (!vault) { settings.net = 'test'; if (!(await local.get('seenWhy'))) { await local.set('seenWhy', 1); return go('why', 'welcome'); } return go('welcome'); }
+  if (FULL) document.body.classList.add('full');
+  if (!vault) {
+    settings.net = 'test';
+    if (await resumeDraft()) return;
+    if (FULL === 'create') return go('pw', 'create');
+    if (FULL === 'import') return go('import');
+    if (!(await local.get('seenWhy'))) { await local.set('seenWhy', 1); return go('why', 'welcome'); }
+    return go('welcome');
+  }
+  dropDraft();
   meta = meta || freshMeta();
   const s = await session.get('s');
   if (s && s.until > Date.now()) {
