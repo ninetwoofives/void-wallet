@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.10.1)
+# Void Wallet (v0.10.2)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
