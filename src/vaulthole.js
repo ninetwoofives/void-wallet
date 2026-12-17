@@ -34,17 +34,35 @@ vec3 pal(float x){
   c = mix(c, vec3(1., .42, .4), smoothstep(.7, 1.05, x));
   return mix(c, vec3(1., .9, .86), smoothstep(1.05, 1.6, x));
 }
+// living gas: bright hot spots ride their orbits (inner ones faster) and the gas
+// flickers as it turns, so the disk plainly moves rather than sitting like a photo
+const float OM = 8.;                                // Keplerian speed scale
+float spots(vec3 c){
+  float s = 0.;
+  for (int k = 0; k < 4; k++){
+    float rk = 3.3 + float(k) * 1.4, ph = float(k) * 2.4 + uSeed;
+    float ak = ph + OM * pow(rk, -1.5) * uSpinPh;
+    vec2 rad = vec2(cos(ak), sin(ak)), dd = c.xz - rad * rk;
+    float along = dot(dd, vec2(-rad.y, rad.x)), across = dot(dd, rad);
+    s += exp(-along * along / .7 - across * across / .07) * (.8 + .2 * sin(uT * 2.3 + ph * 3.));
+  }
+  return s;
+}
+float flick(float ang, float r){
+  float a = ang - OM * pow(r, -1.5) * uSpinPh;
+  return .62 + .76 * vn(vec3(cos(a) * 3.5, sin(a) * 3.5, r * 1.6 + uT * 1.2));
+}
 float dens(float ang, float r, float t, float seed){
-  float a = ang - 2.2 * pow(r, -1.5) * t;
+  float a = ang - OM * pow(r, -1.5) * t;
   float n = fbm(vec3(cos(a) * 1.6, sin(a) * 1.6, r * 1.7) + seed);
   float fine = fbm(vec3(cos(a) * 6., sin(a) * 6., r * 4.5) + seed * 1.7);
   return smoothstep(.28, .8, n * .65 + fine * .45);
 }
 vec4 disk(vec3 c, float r, vec3 v){
   float ang = atan(c.z, c.x);
-  const float P = 26.;
+  const float P = 8.;
   float tA = mod(uSpinPh, P), tB = mod(uSpinPh + P * .5, P), wA = sin(3.14159 * tA / P); wA *= wA;
-  float d = .22 + .95 * mix(dens(ang, r, tB, uSeed + 7.3), dens(ang, r, tA, uSeed), wA);
+  float d = (.22 + .95 * mix(dens(ang, r, tB, uSeed + 7.3), dens(ang, r, tA, uSeed), wA)) * flick(ang, r) + spots(c) * .6;
   float x = RIN / r, T = pow(x, .75) * pow(max(1. - sqrt(x), 0.), .25) / .49;
   float edge = smoothstep(RIN, RIN + .6, r) * (1. - smoothstep(ROUTe * .6, ROUTe, r));
   vec3 tv = normalize(vec3(-c.z, 0., c.x));
@@ -52,6 +70,7 @@ vec4 disk(vec3 c, float r, vec3 v){
   float g = sqrt(1. - b * b) / (1. - b * cs) * sqrt(1. - 1. / r);
   float fl = 1. + uAlert * (.6 + .6 * sin(uT * 23.) * sin(uT * 7.));
   vec3 col = pal(T * g * uHeat * (1. + uAlert * .25)) * pow(g, 2.8) * (.3 + T) * d * uBright * 1.7 * fl;
+  col += vec3(1., .78, .72) * spots(c) * 1.6 * pow(g, 3.) * edge * uBright;
   float al = clamp(d * edge * 1.15, 0., 1.) * clamp(T * 1.7 + .15, 0., 1.);
   {                                                  // the time lock dims the disk ring by ring
     float f = (r - RIN) / (ROUTe * .72 - RIN), off = uLockOn * smoothstep(uLock - .03, uLock + .03, f);
@@ -67,7 +86,7 @@ vec3 sky(vec3 d){
     float sc = l == 0 ? 38. : 90.;
     vec2 g = s * sc, id = floor(g), f = fract(g) - .5;
     float h = h21(id + float(l) * 17.);
-    if (h > .9){ vec2 off = (vec2(h21(id + .3), h21(id + .7)) - .5) * .6; c += vec3(1., .86, .86) * smoothstep(.16, 0., length(f - off)) * (h - .9) * 16.; }
+    if (h > .9){ vec2 off = (vec2(h21(id + .3), h21(id + .7)) - .5) * .6; c += vec3(1., .86, .86) * smoothstep(.16, 0., length(f - off)) * (h - .9) * 16. * (.55 + .45 * sin(uT * (1.5 + h * 3.) + h * 60.)); }
   }
   return c + vec3(.3, .02, .05) * pow(fbm(d * 2.2 + uSeed), 3.) * .7;
 }
@@ -119,10 +138,10 @@ void main(){
   vec3 acc = vec3(0.); float a = 0.; bool fell = false; vec3 vout = vec3(0.);
   float m = 1. - smoothstep(7., 10.5, length(uv * uExt));
   ROUTe = mix(6., 12.5, uBal);
-  float e = uTilt;
+  float e = uTilt + .085 * sin(uT * .37);
   vec3 cam = D * vec3(0., sin(e), -cos(e));
   vec3 fw = -cam / D, rt = normalize(cross(vec3(0., 1., 0.), fw)), up = cross(fw, rt);
-  float ro = -.14; q = mat2(cos(ro), -sin(ro), sin(ro), cos(ro)) * q;
+  float ro = -.14 + .06 * sin(uT * .27); q = mat2(cos(ro), -sin(ro), sin(ro), cos(ro)) * q;
   march(cam, normalize(fw * D + rt * q.x + up * q.y), acc, a, fell, vout);
   if (!fell) acc += (1. - a) * sky(normalize(vout)) * m;
   float al = fell ? 1. : a + (1. - a) * m;
@@ -193,7 +212,7 @@ function frame(now) {
   // without a graphics card every frame is costly: 20 frames a second is plenty
   if (soft && !window.BH_FULL && now - drawnAt < 50) return;
   drawnAt = now;
-  const dt = live ? Math.min(window.BH_FULL ? .6 : .1, last ? (now - last) / 1000 : .016) : .5; last = now;
+  const dt = live ? Math.min(window.BH_FULL ? .6 : .25, last ? (now - last) / 1000 : .016) : .5; last = now;
   if (!live && P.drawn && el.dataset.drawn === (el.dataset.state || '') + (el.dataset.lock || '') + (el.dataset.bal || '')) return;
   t += live ? dt : 0;
   const tg = { ...(T[el.dataset.state] || T.sealed), bal: +(el.dataset.bal || .5) };

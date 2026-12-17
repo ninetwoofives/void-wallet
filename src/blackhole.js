@@ -42,8 +42,27 @@ vec3 pal(float x){
   return mix(c, vec3(1., .9, .86), smoothstep(1.05, 1.6, x));
 }
 
+// living gas: bright hot spots ride their orbits (inner ones faster) and the gas
+// flickers as it turns, so the disk plainly moves rather than sitting like a photo
+const float OM = 8.;                                // Keplerian speed scale
+float spots(vec3 c){
+  float s = 0.;
+  for (int k = 0; k < 4; k++){
+    float rk = 3.3 + float(k) * 1.4, ph = float(k) * 2.4 + uSeed;
+    float ak = ph + OM * pow(rk, -1.5) * uSpinPh;
+    vec2 rad = vec2(cos(ak), sin(ak)), dd = c.xz - rad * rk;
+    float along = dot(dd, vec2(-rad.y, rad.x)), across = dot(dd, rad);
+    s += exp(-along * along / .7 - across * across / .07) * (.8 + .2 * sin(uT * 2.3 + ph * 3.));
+  }
+  return s;
+}
+float flick(float ang, float r){
+  float a = ang - OM * pow(r, -1.5) * uSpinPh;
+  return .62 + .76 * vn(vec3(cos(a) * 3.5, sin(a) * 3.5, r * 1.6 + uT * 1.2));
+}
+
 float dens(float ang, float r, float t, float seed){
-  float om = 2.2 * pow(r, -1.5);                     // Keplerian angular speed
+  float om = OM * pow(r, -1.5);                      // Keplerian angular speed
   float a = ang - om * t;
   // big turbulent clumps, sheared into streaks by the orbit, plus fine filaments
   float n = fbm(vec3(cos(a) * 1.6, sin(a) * 1.6, r * 1.7 + uFlow) + seed);
@@ -54,11 +73,11 @@ float dens(float ang, float r, float t, float seed){
 vec4 disk(vec3 c, float r, vec3 v){
   float ang = atan(c.z, c.x);
   // two copies of the swirling texture, cross-faded, so the shear never winds up into stripes
-  const float P = 26.;
+  const float P = 8.;
   float tA = mod(uSpinPh, P), tB = mod(uSpinPh + P * .5, P);
   float wA = sin(3.14159 * tA / P); wA *= wA;
   float d = mix(dens(ang, r, tB, uSeed + 7.3), dens(ang, r, tA, uSeed), wA);
-  d = .22 + .95 * d;
+  d = (.22 + .95 * d) * flick(ang, r) + spots(c) * .6;
   float x = RIN / r;
   float T = pow(x, .75) * pow(max(1. - sqrt(x), 0.), .25) / .49;
   float edge = smoothstep(RIN, RIN + .6, r) * (1. - smoothstep(ROUT - 4., ROUT, r));
@@ -67,6 +86,7 @@ vec4 disk(vec3 c, float r, vec3 v){
   float cs = dot(tv, -normalize(v));                 // towards the viewer?
   float g = sqrt(1. - b * b) / (1. - b * cs) * sqrt(1. - 1. / r);   // Doppler x gravitational shift
   vec3 col = pal(T * g * uHeat) * pow(g, 2.8) * (.3 + T) * d * uBright * 1.7;
+  col += vec3(1., .78, .72) * spots(c) * 1.6 * pow(g, 3.) * edge * uBright;
   float al = clamp(d * edge * 1.15, 0., 1.) * clamp(T * 1.7 + .15, 0., 1.);
   return vec4(col, al);
 }
@@ -80,7 +100,7 @@ vec3 sky(vec3 d){
     float h = h21(id + float(l) * 17.);
     if (h > .9){
       vec2 off = (vec2(h21(id + .3), h21(id + .7)) - .5) * .6;
-      c += vec3(1., .86, .86) * smoothstep(.16, 0., length(f - off)) * (h - .9) * 16.;
+      c += vec3(1., .86, .86) * smoothstep(.16, 0., length(f - off)) * (h - .9) * 16. * (.55 + .45 * sin(uT * (1.5 + h * 3.) + h * 60.));
     }
   }
   c += vec3(.3, .02, .05) * pow(fbm(d * 2.2 + uSeed), 3.) * .7;
@@ -99,9 +119,9 @@ void main(){
   q += qn * uWave * .35 * sin(qr * 2.2 - uT * 5.) * exp(-qr * .08);         // gravitational-wave ripple
   float pt = uT - uPulse;
   if (pt > 0. && pt < 2.5) q += qn * 1.3 * exp(-pow((qr - pt * 9.) * .9, 2.)) * exp(-pt * 1.6);   // shockwave
-  float ro = -.14; q = mat2(cos(ro), -sin(ro), sin(ro), cos(ro)) * q;
+  float ro = -.14 + .06 * sin(uT * .27); q = mat2(cos(ro), -sin(ro), sin(ro), cos(ro)) * q;
 
-  float e = uTilt;
+  float e = uTilt + .085 * sin(uT * .37);             // a slow sway: the lensing visibly shifts
   vec3 cam = D * vec3(0., sin(e), -cos(e));
   vec3 fw = -cam / D, rt = normalize(cross(vec3(0., 1., 0.), fw)), up = cross(fw, rt);
   vec3 p = cam, v = normalize(fw * D + rt * q.x + up * q.y);
@@ -352,7 +372,7 @@ function frame(now) {
   const live = motionFn();
   const rate = slow > 12 ? Math.min(fps, 30) : fps;
   if (live && last && now - last < 1000 / rate - 2) return;
-  const dt = Math.min(.1, last ? (now - last) / 1000 : .016);
+  const dt = Math.min(.25, last ? (now - last) / 1000 : .016);   // real time, even on a slow machine
   last = now;
   const t0 = performance.now();
   for (const el of document.querySelectorAll('.bh')) {
