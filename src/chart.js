@@ -51,12 +51,34 @@ export async function candles(mint, tf = '1H', fetchFn = (...a) => fetch(...a), 
   return list;
 }
 
+// A coin's USD price at a past moment (for working out what a SOL-paid buy cost in dollars):
+// the close of the candle it falls in, finest data first. Cached per minute.
+const past = new Map();
+export async function priceAt(mint, tMs, fetchFn = (...a) => fetch(...a)) {
+  const key = mint + '|' + Math.floor(tMs / 60000);
+  if (past.has(key)) return past.get(key);
+  let p = pools.get(mint);
+  if (!p || Date.now() - p.at > 600000) {
+    const j = await getJson(`${GT}/tokens/${mint}/pools?page=1`, fetchFn);
+    p = { id: pickPool(mint, j.data), at: Date.now() };
+    pools.set(mint, p);
+  }
+  if (!p.id) return null;
+  const end = Math.floor(tMs / 1000);
+  for (const [period, span] of [['minute', 60], ['hour', 3600], ['day', 86400]]) {
+    const j = await getJson(`${GT}/pools/${p.id}/ohlcv/${period}?aggregate=1&limit=1&currency=usd&token=${mint}&before_timestamp=${end + span}`, fetchFn).catch(() => null);
+    const c = j?.data?.attributes?.ohlcv_list?.[0];
+    if (c && +c[4] > 0 && Math.abs(c[0] - end) <= span) { past.set(key, +c[4]); return +c[4]; }
+  }
+  return null;
+}
+
 export const pxShort = (v) => (v >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(4) : v.toPrecision(3));
 
 // Geometry shared by the drawing and the crosshair.
-export function layout(list, w = 316, h = 170) {
-  const pad = { l: 4, r: 52, t: 8, b: 4 }, volH = 26;
-  const hi = Math.max(...list.map((x) => x.h)), lo = Math.min(...list.map((x) => x.l));
+export function layout(list, w = 316, h = 170, also = []) {
+  const pad = { l: 4, r: 52, t: 8, b: 4 }, volH = 26, keep = also.filter((v) => v > 0);
+  const hi = Math.max(...list.map((x) => x.h), ...keep), lo = Math.min(...list.map((x) => x.l), ...keep);
   const span = hi - lo || hi * 0.01 || 1;
   const top = hi + span * 0.06, bot = lo - span * 0.06;
   const plotH = h - pad.t - pad.b - volH - 4, step = (w - pad.l - pad.r) / list.length;
@@ -66,8 +88,10 @@ export function layout(list, w = 316, h = 170) {
 }
 
 // candles (grey up, red down: no green anywhere in Void) or a line, with volume and the last price.
-export function chartSvg(list, mode = 'candle', w = 316, h = 170) {
-  const L = layout(list, w, h), last = list[list.length - 1], first = list[0];
+// mine: { entry, trades } puts your entry price on the chart as a dotted line, and your buys (▲) and sales (▼)
+// on the candles they happened in.
+export function chartSvg(list, mode = 'candle', w = 316, h = 170, mine = null) {
+  const L = layout(list, w, h, mine?.entry ? [mine.entry] : []), last = list[list.length - 1], first = list[0];
   const up = last.c >= first.o, body = Math.max(1, L.step * 0.62);
   const vy = h - L.pad.b, grid = [0.25, 0.5, 0.75].map((f) => L.pad.t + L.plotH * f);
   let marks = '';
@@ -86,6 +110,19 @@ export function chartSvg(list, mode = 'candle', w = 316, h = 170) {
       marks += `<line x1="${x}" x2="${x}" y1="${L.y(c.h).toFixed(1)}" y2="${L.y(c.l).toFixed(1)}" class="cw ${d ? 'd' : 'u'}"/>`
         + `<rect x="${(L.x(i) - body / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${body.toFixed(1)}" height="${Math.max(1, y2 - y1).toFixed(1)}" class="cb ${d ? 'd' : 'u'}"/>`;
     });
+  }
+  const span = list.length > 1 ? list[1].t - list[0].t : 3600000;
+  for (const tr of mine?.trades || []) {
+    if (tr.t < first.t || tr.t >= last.t + span) continue;
+    let i = list.length - 1; while (i > 0 && list[i].t > tr.t) i--;
+    const x = L.x(i), c = list[i], s = 5;
+    marks += tr.side === 'buy'
+      ? `<path d="M${x.toFixed(1)},${(L.y(c.l) + 3).toFixed(1)}l${s},${s * 1.6}h${-2 * s}z" class="cmk b"/>`
+      : `<path d="M${x.toFixed(1)},${(L.y(c.h) - 3).toFixed(1)}l${s},${-s * 1.6}h${-2 * s}z" class="cmk s"/>`;
+  }
+  if (mine?.entry > 0) {
+    const ey = L.y(mine.entry).toFixed(1);
+    marks += `<line x1="0" x2="${w - L.pad.r}" y1="${ey}" y2="${ey}" class="ce"/><text x="4" y="${(+ey - 4).toFixed(1)}" class="cet">ENTRY ${pxShort(mine.entry)}</text>`;
   }
   const ly = L.y(last.c), axisX = w - L.pad.r + 4;
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" preserveAspectRatio="none" aria-label="price chart">

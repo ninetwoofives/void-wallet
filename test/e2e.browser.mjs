@@ -69,7 +69,13 @@ function solHandler(net) {
       case 'getAccountInfo': { const a = vm.getAccount(params[0]); return { context: { slot: 1 }, value: a.exists ? { owner: a.programAddress, lamports: Number(a.lamports), data: ['', 'base64'], executable: !!a.executable } : null }; }
       case 'getMinimumBalanceForRentExemption': return Number(vm.minimumBalanceForRentExemption(BigInt(params[0])));
       case 'getSignaturesForAddress': return net === 'main' ? freeNode.recent.map((r) => ({ signature: r.sig, err: null })) : [];
-      case 'getTransaction': { const r = freeNode.recent.find((x) => x.sig === params[0]); return r ? { meta: { err: null, postTokenBalances: [{ owner: r.owner, mint: r.mint, uiTokenAmount: { decimals: r.decimals } }] } } : null; }
+      case 'getTransaction': {
+        const r = freeNode.recent.find((x) => x.sig === params[0]);
+        if (!r) return null;
+        const bal = { owner: r.owner, mint: r.mint, accountIndex: 1, uiTokenAmount: { amount: String(r.amount), decimals: r.decimals } };
+        return { blockTime: r.time, transaction: { signatures: [r.sig], message: { accountKeys: [r.owner, S.ataOf(r.owner, r.mint), POOL] } },
+          meta: { err: null, fee: 5000, preBalances: [3_000_000_000, 0, 1e9], postBalances: [3_000_000_000 - r.paid - 5000 - 2_039_280, 2_039_280, 1e9 + r.paid], preTokenBalances: [], postTokenBalances: [bal] } };
+      }
       case 'getRecentPrioritizationFees': return [{ slot: 1, prioritizationFee: 0 }, { slot: 2, prioritizationFee: 1000 }, { slot: 3, prioritizationFee: 2000 }];
       case 'getTokenAccountsByOwner': {
         if (net === 'main' && freeNode.refuseList) throw new Error('Indexed requests require a personal token');
@@ -279,7 +285,7 @@ for (const [c, u] of [['base', 'base-rpc.publicnode.com'], ['bnb', 'bsc-rpc.publ
 await ctx.route('https://mempool.space/signet/api/**', (r) => btcRoute('test', r));
 await ctx.route(/^https:\/\/mempool\.space\/api\//, (r) => btcRoute('main', r));
 // prices: Pyth feed accounts on the mainnet LiteSVM (written fresh on every read), Jupiter for the rest
-await ctx.route('https://lite-api.jup.ag/price/v3**', (r) => r.fulfill({ json: Object.fromEntries(new URL(r.request().url()).searchParams.get('ids').split(',').map((m) => [m, { usdPrice: 0.00002 }])) }));
+await ctx.route('https://lite-api.jup.ag/price/v3**', (r) => r.fulfill({ json: Object.fromEntries(new URL(r.request().url()).searchParams.get('ids').split(',').map((m) => [m, { usdPrice: m === NVDA ? 100 : 0.00002 }])) }));
 
 // Jupiter (mainnet): SOL -> USDC from a pool that pre-signs its side. The "jupiter" program is the memo program copied to Jupiter's address.
 const pool = C.randomBytes(32), POOL = S.solAddress(pool);
@@ -304,16 +310,25 @@ await ctx.route('https://api.geckoterminal.com/**', (r) => {
   const u = new URL(r.request().url()), m = u.pathname.match(/tokens\/([^/]+)\/pools/);
   if (m) return r.fulfill({ json: { data: [{ id: 'solana_POOL', attributes: { address: 'POOL', volume_usd: { h24: '1' } }, relationships: { base_token: { data: { id: 'solana_' + m[1] } }, quote_token: { data: { id: 'solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' } } } }] } });
   const now = Math.floor(Date.now() / 3.6e6) * 3600;
-  return r.fulfill({ json: { data: { attributes: { ohlcv_list: Array.from({ length: 80 }, (_, i) => [now - i * 3600, 1, 1.02, 0.98, 1 + (i % 5) / 100, 1000]) } } } });
+  const tk = new URL(r.request().url()).searchParams.get('token') ; const k = ['So11111111111111111111111111111111111111112', 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh'].includes(tk) ? 100 : 1;
+  return r.fulfill({ json: { data: { attributes: { ohlcv_list: Array.from({ length: 80 }, (_, i) => [now - i * 3600, k, 1.02 * k, 0.98 * k, k * (1 + (i % 5) / 100), 1000]) } } } });
 });
 await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
   const u = new URL(route.request().url());
   if (u.pathname.endsWith('/quote')) {
-    const amount = BigInt(u.searchParams.get('amount')), bps = BigInt(u.searchParams.get('platformFeeBps') || 0), gross = amount / 10n; // 1 SOL = 100 USDC
+    const sell = u.searchParams.get('inputMint') === NVDA; // 1 NVDAx = 1 SOL (8 → 9 decimals)
+    const amount = BigInt(u.searchParams.get('amount')), bps = BigInt(u.searchParams.get('platformFeeBps') || 0), gross = sell ? amount * 10n : amount / 10n; // 1 SOL = 100 USDC
     const fee = (gross * bps) / 10000n, out = gross - fee;
     return route.fulfill({ json: { inputMint: u.searchParams.get('inputMint'), outputMint: u.searchParams.get('outputMint'), inAmount: String(amount), outAmount: String(out), otherAmountThreshold: String((out * 995n) / 1000n), priceImpactPct: '0.0004', routePlan: [{ swapInfo: { label: 'Mock AMM' } }], ...(bps ? { platformFee: { amount: String(fee), feeBps: Number(bps) } } : {}) } });
   }
   const body = JSON.parse(route.request().postData()), user = body.userPublicKey, q = body.quoteResponse;
+  if (q.inputMint === NVDA) {
+    const sixs = [S.ix.cuLimit(200_000), S.ix.createAtaIdempotent(user, S.ataOf(POOL, NVDA), POOL, NVDA, S.PROGRAM.token),
+      S.ix.transferChecked(S.ataOf(user, NVDA), NVDA, S.ataOf(POOL, NVDA), user, BigInt(q.inAmount), 8, S.PROGRAM.token), S.ix.transfer(POOL, user, BigInt(q.outAmount)),
+      { programId: SW.JUP_PROGRAM, keys: [], data: new TextEncoder().encode('route') }];
+    const sm = S.compileMessage(user, sixs, svm.main.latestBlockhash());
+    return route.fulfill({ json: { swapTransaction: base64.encode(concatBytes(Uint8Array.of(2), new Uint8Array(64), ed25519.sign(sm.bytes, pool), sm.bytes)), lastValidBlockHeight: 1000 } });
+  }
   const ixs = [S.ix.cuLimit(200_000), S.ix.transfer(user, POOL, BigInt(q.inAmount)), S.ix.createAtaIdempotent(user, S.ataOf(user, USDC.main), user, USDC.main, S.PROGRAM.token),
     S.ix.transferChecked(S.ataOf(POOL, USDC.main), USDC.main, S.ataOf(user, USDC.main), POOL, BigInt(q.outAmount), 6, S.PROGRAM.token), { programId: SW.JUP_PROGRAM, keys: [], data: new TextEncoder().encode('route') }];
   if (body.feeAccount) { feeSeen.jup++; ixs.splice(4, 0, S.ix.transferChecked(S.ataOf(POOL, USDC.main), USDC.main, body.feeAccount, POOL, BigInt(q.platformFee.amount), 6, S.PROGRAM.token)); }
@@ -645,13 +660,35 @@ step('swap SOL → USDC via jupiter: checked, simulated, executed (9.95 USDC arr
   vm.setAccount({ address: NVDA, data: packMint(8), executable: false, lamports: lamports(10_000_000n), programAddress: S.PROGRAM.token, space: 82n });
   const d = new Uint8Array(165); d.set(base58.decode(NVDA), 0); d.set(base58.decode(me.sol), 32); new DataView(d.buffer).setBigUint64(64, 53_700_000n, true); d[108] = 1;
   vm.setAccount({ address: ata, data: d, executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
-  freeNode.refuseList = true; freeNode.recent = [{ sig: 'nvdaBuy', owner: me.sol, mint: NVDA, decimals: 8 }];
+  freeNode.refuseList = true; freeNode.recent = [{ sig: 'nvdaBuy', owner: me.sol, mint: NVDA, decimals: 8, amount: 53_700_000, paid: 500_000_000, time: Math.floor(Date.now() / 3.6e6) * 3600 }];
+  mints.main.push(NVDA); // a full node would list it
   await toHome(); await page.waitForSelector('text=NVDAx', { timeout: 20000 }); await shot('home-found-token');
   if (!(await page.locator('text=0.537').count())) fail('found token shows the wrong amount');
   await page.waitForSelector('.li:has-text("NVDAx") .coin img', { timeout: 10000 }).catch(() => fail('found token has no picture'));
   if ((await page.locator('.li .coin img').count()) < 4) fail('built-in coin pictures missing on home');
   step('free node refuses token lists: NVDAx bought elsewhere found from recent transactions, named by jupiter, 0.537 shown with its picture');
   freeNode.refuseList = false;
+  // tap it on home: its own page, with where you entered (0.5 SOL at $100 for 0.537 = $93.11) and the profit at $100
+  await click(`.li[data-go="coin"][data-arg="spl:${NVDA}"]`);
+  await waitOr('text=$93.11');
+  for (const want of ['+$3.70', '[ SELL ]', '[ BUY ]', '[ SEND ]', '[ RECEIVE ]']) if (!(await page.locator(`text=${want}`).count())) fail('coin page missing ' + want);
+  await page.waitForSelector('#chart .ce', { state: 'attached', timeout: 15000 }).catch(() => fail('entry line not on the chart'));
+  if (!(await page.locator('#chart .cmk.b').count())) fail('buy not marked on the chart');
+  await shot('coin-page');
+  step('coin page: entry $93.11 read from the buy transaction (SOL priced at that hour), profit +$3.70, entry line + buy mark on the chart');
+  // sell half for SOL
+  await click('[data-act="sell"]'); await waitOr('text=SELL NVDAX'); await click('[data-act="pct"][data-v="50"]');
+  if ((await page.inputValue('#amt')) !== '0.2685') fail('50% should be 0.2685, got ' + (await page.inputValue('#amt')));
+  if (!(await page.locator('#sest', { hasText: 'about 0.2685 SOL' }).count())) fail('sell estimate wrong: ' + (await page.locator('#sest').textContent()));
+  await shot('sell'); await click('text=[ REVIEW SALE ]'); await waitOr('text=SELL · REVIEW'); await shot('sell-review');
+  const lam0 = svm.main.getBalance(me.sol);
+  await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
+  if (tokAmount('main', S.ataOf(me.sol, NVDA)) !== 26_850_000n) fail('sale: NVDAx not taken');
+  if (svm.main.getBalance(me.sol) <= lam0) fail('sale: SOL not received');
+  await toHome(); await click(`.li[data-go="coin"][data-arg="spl:${NVDA}"]`); await waitOr('text=$93.11');
+  if (!(await page.locator('#chart .cmk.s').count())) fail('sale not marked on the chart');
+  step('sell 50% of NVDAx for SOL from its page: 0.2685 sold, SOL received, entry still $93.11, sale marked');
+  await click('[aria-label="Back"]');
 }
 await toHome();
 await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="eth"]'); await page.waitForSelector('text=kyberswap');

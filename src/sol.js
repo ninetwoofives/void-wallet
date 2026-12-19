@@ -253,6 +253,12 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
     },
     // Tokens that reached `owner` in its recent transactions (newer than `until`): every swap it signed, and the first
     // time any token arrived (making its token account names the owner). How a free node finds tokens it won't list.
+    // the newest transactions that touched an address (failed ones left out), and one transaction in full
+    history: async (addr, until = null, limit = 25) => (await call('getSignaturesForAddress', [addr, { limit, commitment: 'confirmed', ...(until ? { until } : {}) }])).filter((s) => !s.err),
+    tx: async (sig) => {
+      for (const v of [1, 0]) { try { return await call('getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: v }]); } catch { /* older format */ } }
+      return null;
+    },
     recentMints: async (owner, until = null, limit = 25) => {
       const sigs = (await call('getSignaturesForAddress', [owner, { limit, commitment: 'confirmed', ...(until ? { until } : {}) }])).filter((s) => !s.err);
       const seen = new Map();

@@ -16,7 +16,7 @@ export const NETS = {
     label: 'MAINNET',
     sol: { vault: '', rpc: 'https://solana-rpc.publicnode.com', genesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', name: 'solana', tx: (id) => `https://explorer.solana.com/tx/${id}` },
     eth: { rpc: 'https://ethereum-rpc.publicnode.com', chainId: 1n, name: 'ethereum', kyber: 'ethereum', tx: (id) => `https://etherscan.io/tx/${id}` },
-    btc: { api: 'https://mempool.space/api', name: 'bitcoin', tx: (id) => `https://mempool.space/tx/${id}` },
+    btc: { api: 'https://mempool.space/api', alt: ['https://blockstream.info/api'], name: 'bitcoin', tx: (id) => `https://mempool.space/tx/${id}` },
     base: { rpc: 'https://base-rpc.publicnode.com', chainId: 8453n, name: 'base', opStack: true, kyber: 'base', tx: (id) => `https://basescan.org/tx/${id}` },
     bnb: { rpc: 'https://bsc-rpc.publicnode.com', chainId: 56n, name: 'bnb chain', kyber: 'bsc', tx: (id) => `https://bscscan.com/tx/${id}` },
     hype: { rpc: 'https://rpc.hyperliquid.xyz/evm', chainId: 999n, name: 'hyperevm', kyber: 'hyperevm', tx: (id) => `https://hyperevmscan.io/tx/${id}` },

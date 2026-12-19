@@ -11,6 +11,7 @@ import * as NFT from './nft.js';
 import * as SW from './swap.js';
 import { FEE, feePct } from './fee.js';
 import { COIN_PNG } from './coins.js';
+import * as EN from './entry.js';
 import { logoSvg } from './logo.js';
 import * as QV from './vault.js';
 import { vaultDoor, playDoor, playStack, spinDial, startVaultHole, balSize } from './vaulthole.js';
@@ -20,7 +21,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.11.3';
+const VERSION = '0.11.4';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -56,7 +57,8 @@ const R = {
   sol: () => S.solRpc(settings.rpc[net()].sol),
   evm: (c) => E.ethRpc(settings.rpc[net()][c] || NETS[net()][c].rpc),
   eth: () => R.evm('eth'),
-  btc: () => Bt.esplora(settings.rpc[net()].btc),
+  // the default server comes with a backup; a server you typed in SET is used alone
+  btc: () => { const n = NETS[net()].btc, u = settings.rpc[net()].btc; return Bt.esplora(u === n.api ? [u, ...(n.alt || [])] : u); },
 };
 const FEE_SYM = Object.fromEntries(Object.entries(NATIVE).map(([k, v]) => [k, v.sym]));
 const isEvm = (c) => EVM.includes(c);
@@ -508,7 +510,7 @@ const SCREENS = {
     const rows = B.assets.map((a) => {
       const [t, red] = tag(a);
       const amt = hideBal ? '•••' : a.balance == null ? (B.err?.[a.chain] ? '—' : '…') : fmtA(a, a.balance);
-      return `<button type="button" class="li btnrow" data-go="send" data-arg="${esc(a.id)}" style="min-height:42px">${coin(a)}<span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v ${red ? 'red' : ''}">${esc(t)}</span><span style="font-size:13px">${amt}</span></button>`;
+      return `<button type="button" class="li btnrow" data-go="coin" data-arg="${esc(a.id)}" style="min-height:42px">${coin(a)}<span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v ${red ? 'red' : ''}">${esc(t)}</span><span style="font-size:13px">${amt}</span></button>`;
     }).join('') + (() => {
       const hidden = EVM.filter((c) => c !== 'eth' && !B.assets.some((a) => a.chain === c));
       return hidden.length ? `<button type="button" class="li btnrow evmmore" data-go="receive" data-arg="eth"><span class="k">${ci('evm')}+${hidden.length}</span><span class="v mut">${hidden.map((c) => N()[c].name.replace(/ (sepolia|testnet|chain)$/, '')).join(' · ')}</span><span class="mut xs">same 0x &gt;</span></button>` : '';
@@ -1082,6 +1084,43 @@ async function discoverMints() {
 }
 // tokens this wallet bought, swapped into or held (NVDAx, a memecoin…): free nodes can't list token accounts, so
 // these are looked up directly from now on, shown by name, and priced through Jupiter
+// ---- positions: where you entered each coin (average buy price), per network ----
+// SOL, BTC, the EVM chains' own coins and dollar coins are what you buy *with*, so they get no entry.
+const BASE_CG = new Set(['usd-coin', 'tether', 'dai']);
+const isBase = (a) => !a || a.id === 'sol' || a.id === 'btc' || EVM.includes(a.id) || BASE_CG.has(a.cg);
+const book = () => (M().book ||= {});
+function bookTrade(a, side, qty, usdv, sig) {
+  if (isBase(a) || !(usdv > 0) || !qty) return;
+  book()[a.id] = EN.applyTrade(book()[a.id], { side, qty, usd: usdv, t: Date.now(), sig, decimals: a.decimals });
+  saveMeta();
+}
+// Solana coins: read buys and sales from the coin's own token account history (also ones made outside Void),
+// pricing SOL-paid trades with SOL's price at that minute. Only transactions newer than the last look are read.
+const scanning = new Set(), scanned = new Set(); // scanned: looked once this session (also when it failed)
+async function scanEntry(a) {
+  // null: nothing was looked up (so the screen must not redraw for it); true/false: a lookup ran
+  if (scanning.has(a.id)) return null;
+  if (!isMain() || a.kind !== 'spl' || !a.account || isBase(a)) { scanned.add(a.id); return null; }
+  scanning.add(a.id);
+  try {
+    const r = R.sol(), owner = W.sol, pos = book()[a.id];
+    const sigs = await r.history(a.account, pos?.scan || null, 25);
+    if (!sigs.length) { if (!pos) { book()[a.id] = { d: a.decimals, qty: '0', cost: 0, trades: [], seen: [], scan: null }; await saveMeta(); } return false; }
+    let p = pos || { d: a.decimals, qty: '0', cost: 0, trades: [], seen: [] }, changed = false;
+    for (const s of sigs.slice().reverse()) { // oldest first, so sales come after the buys they sell
+      if (p.seen?.includes(s.signature)) continue;
+      const tr = EN.tradeFromTx(await r.tx(s.signature), owner, a.mint);
+      if (!tr) continue;
+      const usdv = tr.paid.usd ?? (await CH.priceAt(SW.WSOL, tr.t).catch(() => null)) * tr.paid.sol;
+      if (!(usdv > 0)) continue;
+      p = EN.applyTrade(p, { ...tr, usd: usdv, decimals: a.decimals }); changed = true;
+    }
+    if (W?.sol !== owner) return false;
+    book()[a.id] = { ...p, scan: sigs[0].signature }; await saveMeta();
+    return changed;
+  } catch { return false; } finally { scanning.delete(a.id); scanned.add(a.id); }
+}
+
 // A coin's round picture. Built-in coins (known by their price id, never by a name a token
 // can copy) use pictures shipped inside the wallet; other tokens use the picture from
 // Jupiter's list, loaded from its own host, unless SET → coin pictures is off. A letter
@@ -1149,7 +1188,7 @@ async function refresh(force) {
   const btcScan = val('btc') ?? B.btc;
   const splAssets = (val('spl') || []).filter((t) => t.account === S.ataOf(W.sol, t.mint, t.program) && (t.balance > 0n || KNOWN_SPL[n][t.mint]) && !(t.decimals === 0 && t.balance === 1n && !KNOWN_SPL[n][t.mint])).map((t) => { // NFTs live on their own tab
     const k = KNOWN_SPL[n][t.mint], r = (M().mints || []).find((x) => x.mint === t.mint);
-    return { id: 'spl:' + t.mint, chain: 'sol', kind: 'spl', sym: k?.sym || r?.sym || t.mint.slice(0, 4) + '…', unknown: !k && !r?.verified, cg: k?.cg || 'mint:' + t.mint, decimals: t.decimals, balance: t.balance, mint: t.mint, program: t.program };
+    return { id: 'spl:' + t.mint, chain: 'sol', kind: 'spl', sym: k?.sym || r?.sym || t.mint.slice(0, 4) + '…', unknown: !k && !r?.verified, cg: k?.cg || 'mint:' + t.mint, decimals: t.decimals, balance: t.balance, mint: t.mint, program: t.program, account: t.account };
   });
   rememberMints(splAssets.filter((a) => a.balance > 0n)); // seen once through a full node: found again through a free one
   if (val('spl')?.partial) discoverMints(); // a free node: look through recent transactions for tokens we don't know yet
@@ -1753,7 +1792,7 @@ let MK = { key: '', at: 0, list: [] };
 // ---------- price chart on a token's TRADE page ----------
 const chartPref = () => ({ tf: '1H', mode: 'candle', ...(settings.chart || {}) });
 let chartReq = 0;
-async function drawChart(mint) {
+async function drawChart(mint, mine = null) {
   const box = $('#chart'), read = $('#cread');
   if (!box) return;
   const { tf, mode } = chartPref(), my = ++chartReq;
@@ -1765,11 +1804,11 @@ async function drawChart(mint) {
   if (my !== chartReq || $('#chart') !== box) return; // another timeframe was picked, or the screen changed
   const w = Math.max(240, Math.round(box.clientWidth || 316)), h = 170;
   box.classList.remove('busy');
-  box.innerHTML = CH.chartSvg(list, mode, w, h);
+  box.innerHTML = CH.chartSvg(list, mode, w, h, mine);
   const first = list[0], last = list[list.length - 1], ch = (last.c - first.o) / first.o * 100;
   const idle = `<span>${tf} · ${list.length} candles</span><span class="${ch < 0 ? 'red' : ''}">${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%</span>`;
   read.innerHTML = idle;
-  const L = CH.layout(list, w, h), svg = box.querySelector('svg'), cx = svg.querySelector('.cx');
+  const L = CH.layout(list, w, h, mine?.entry ? [mine.entry] : []), svg = box.querySelector('svg'), cx = svg.querySelector('.cx');
   const when = (ms) => new Date(ms).toLocaleString('en-US', tf === '1D' ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   const at = (ev) => {
     const r = svg.getBoundingClientRect(), i = CH.candleAt(list, w, (ev.clientX - r.left) / r.width), c = list[i];
@@ -2013,6 +2052,102 @@ Object.assign(SCREENS, {
     }
   },
 
+  // ---- one coin you hold: value, where you entered, chart, and SELL / BUY / SEND / RECEIVE ----
+  coin(id) {
+    const a = assetById(id);
+    if (!a) return go('home');
+    const px = a.cg ? pxNow()?.[a.cg] : null, bal = a.balance ?? 0n, coins = Number(bal) / 10 ** a.decimals;
+    const e = EN.entryOf(book()[a.id]), pl = EN.pnl(e, px, coins);
+    const chartMint = isMain() && a.chain === 'sol' ? (a.id === 'sol' ? SW.WSOL : a.mint) : null;
+    const trades = book()[a.id]?.trades || [];
+    const canTrade = isMain() && a.chain !== 'btc' && (a.chain === 'sol' || swapChains().includes(a.chain));
+    const recv = a.chain === 'sol' ? 'sol' : a.chain === 'btc' ? 'btc' : 'eth:' + a.chain;
+    const where = a.chain === 'sol' ? 'solana' : a.chain === 'btc' ? 'bitcoin' : N()[a.chain].name.toLowerCase();
+    const findable = isMain() && a.kind === 'spl' && !!a.account && !isBase(a);
+    const pos = isBase(a) ? '' : e ? `<div class="pos">
+        <div class="li"><span class="k">entry</span><span class="v">avg price you paid</span><b>${pxTxt(e.px)}</b></div>
+        <div class="li"><span class="k">now</span><span class="v">${px != null ? '' : 'no price yet'}</span><b>${pxTxt(px)}</b></div>
+        <div class="li"><span class="k">${pl && pl.usd < 0 ? 'loss' : 'profit'}</span><span class="v">on ${fmtA(a, BigInt(Math.round(pl ? pl.coins * 10 ** a.decimals : 0)))} ${esc(a.sym)}</span><b class="${pl && pl.usd < 0 ? 'red' : ''}">${pl ? (pl.usd < 0 ? '−' : '+') + usd(Math.abs(pl.usd)) + ' · ' + pctTxt(pl.pct) : '—'}</b></div>
+        <p class="xs mut" style="margin:6px 0 0">from ${trades.filter((x) => x.side === 'buy').length || 'your'} buy${trades.filter((x) => x.side === 'buy').length === 1 ? '' : 's'} · network fees not counted</p></div>`
+      : `<div class="pos"><p class="xs mut" style="margin:0" id="posmsg">${findable && !scanned.has(a.id) ? 'finding where you entered…' : findable && !book()[a.id] ? "couldn't read this coin's history right now · try again later" : 'no buy of this coin found, so no entry price yet (coins sent to you have none)'}</p></div>`;
+    render(`<div class="scr">
+      ${top('home', esc(a.sym.toUpperCase()), 0)}
+      <div class="coinhead">${coin(a, 48)}<div><div class="cbal">${fmtA(a, bal)} <span class="mut">${esc(a.sym)}</span></div>
+        <div class="xs mut">${px != null ? '≈ ' + usd(coins * px) + ' · ' + pxTxt(px) + ' each' : 'no price yet'} · ${esc(where)}</div></div></div>
+      ${pos}
+      ${chartMint ? `<div class="chartbox">
+        <div class="crow"><div class="seg ctf">${Object.keys(CH.TF).map((k) => `<button type="button" data-act="tf" data-tf="${k}" class="${chartPref().tf === k ? 'on' : ''}">${k}</button>`).join('')}</div>
+        <button type="button" class="lnk xs" data-act="cmode" id="cmode">[ ${chartPref().mode === 'line' ? 'LINE' : 'CANDLES'} ]</button></div>
+        <div class="cread xs mut" id="cread">&nbsp;</div>
+        <div class="cwrap" id="chart"><p class="xs mut">loading chart…</p></div>
+      </div>` : ''}
+      <div class="grow"></div>
+      <div class="row2" style="margin-top:12px"><button type="button" class="btn hot" data-act="sell" ${canTrade && bal > 0n ? '' : 'disabled'}>[ SELL ]</button><button type="button" class="btn" data-act="buy" ${canTrade ? '' : 'disabled'}>[ BUY ]</button></div>
+      <div class="row2" style="margin-top:8px"><button type="button" class="btn" data-go="send" data-arg="${esc(a.id)}">[ SEND ]</button><button type="button" class="btn" data-go="receive" data-arg="${esc(recv)}">[ RECEIVE ]</button></div>
+      ${canTrade ? '' : `<p class="xs mut" style="margin:8px 0 0;text-align:center">${!isMain() ? 'selling and buying run on mainnet' : a.chain === 'btc' ? "bitcoin can't be swapped inside void" : 'no swaps on this network yet'}</p>`}
+    </div>`, {
+      sell() { go('sell', a.id); },
+      buy() {
+        const pay = a.chain === 'sol' ? (a.id === 'sol' ? swapList('sol').find((x) => x.sym === 'USDC')?.id : 'sol') : a.id === a.chain ? swapList(a.chain).find((x) => x.sym === 'USDC')?.id : a.chain;
+        go('swap', { chain: a.chain, from: pay, to: a.id });
+      },
+      async tf(b) { settings.chart = { ...chartPref(), tf: b.dataset.tf }; await local.set('settings', settings); document.querySelectorAll('.ctf button').forEach((x) => x.classList.toggle('on', x === b)); drawChart(chartMint, mine()); },
+      async cmode() { settings.chart = { ...chartPref(), mode: chartPref().mode === 'line' ? 'candle' : 'line' }; await local.set('settings', settings); $('#cmode').textContent = `[ ${chartPref().mode === 'line' ? 'LINE' : 'CANDLES'} ]`; drawChart(chartMint, mine()); },
+    });
+    function mine() { const x = EN.entryOf(book()[a.id]); return { entry: x?.px || 0, trades: book()[a.id]?.trades || [] }; }
+    if (chartMint) drawChart(chartMint, mine());
+    // redraw once when the lookup finishes (scanEntry marks the coin as looked at, so this can't repeat)
+    if (findable && !scanned.has(a.id)) scanEntry(a).then((found) => { if (found !== null && scanned.has(a.id) && screen === 'coin' && arg === a.id) { lastScreen = screen; go('coin', a.id); } });
+  },
+
+  // ---- sell a coin you hold for SOL / USDC (or the chain's own coin): pick how much, see what you get, review ----
+  sell(arg) {
+    const st = typeof arg === 'object' && arg ? arg : { id: arg };
+    const a = assetById(st.id);
+    if (!a || !isMain()) return go('coin', st.id);
+    const list = swapList(a.chain), from = list.find((x) => x.id === a.id);
+    if (!from) return go('coin', a.id);
+    const usdc = list.find((x) => x.sym === 'USDC' && !x.unknown), own = list.find((x) => x.id === (a.chain === 'sol' ? 'sol' : a.chain));
+    const outs = [own, usdc].filter((x) => x && x.id !== from.id);
+    const to = outs.find((x) => x.id === st.to) || outs[0];
+    if (!to) return go('coin', a.id);
+    const keep = from.id === 'sol' ? GAS_KEEP.sol : from.native ? GAS_KEEP[from.chain] : 0n, most = from.balance > keep ? from.balance - keep : 0n;
+    const pxF = from.cg ? pxNow()?.[from.cg] : from.px, pxT = to.cg ? pxNow()?.[to.cg] : null;
+    render(`<form class="scr" data-form="sell" autocomplete="off">
+      ${top('coin', 'SELL ' + esc(from.sym.toUpperCase()), 0, a.id)}
+      <div class="coinhead">${coin(a, 40)}<div><div class="xs mut">you have</div><div>${fmtA(from, from.balance)} ${esc(from.sym)}${pxF != null ? ` <span class="xs mut">≈ ${usd((Number(from.balance) / 10 ** from.decimals) * pxF)}</span>` : ''}</div></div></div>
+      <label class="f">HOW MUCH</label>
+      <div class="seg pcts">${[25, 50, 75, 100].map((v) => `<button type="button" data-act="pct" data-v="${v}">${v === 100 ? 'ALL' : v + '%'}</button>`).join('')}</div>
+      <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${esc(st.amt || '')}" style="margin-top:8px">
+      <label class="f">GET</label>
+      <div class="seg gets">${outs.map((x) => `<button type="button" data-act="get" data-id="${esc(x.id)}" class="${x.id === to.id ? 'on' : ''}">${coin(x, 16)} ${esc(x.sym)}</button>`).join('')}</div>
+      <div class="sest" id="sest">&nbsp;</div>
+      ${err()}
+      <div class="grow"></div>
+      <p class="xs mut" style="margin:0 0 8px">the exact amount is quoted on the next screen${(a.chain === 'sol' ? FEE.sol : FEE.evm) && FEE.bps ? ' · void fee ' + feePct() : ''} · ${limitTxt()}</p>
+      <button class="btn hot">[ REVIEW SALE ]</button>
+    </form>`, {
+      pct(b) { const v = +b.dataset.v; $('#amt').value = fmtA(from, v === 100 ? most : (from.balance * BigInt(v)) / 100n, from.decimals); document.querySelectorAll('.pcts button').forEach((x) => x.classList.toggle('on', x === b)); est(); },
+      get(b) { go('sell', { id: a.id, to: b.dataset.id, amt: $('#amt').value }); },
+      async submit() {
+        setErr('');
+        const amount = C.parseUnits($('#amt').value, from.decimals);
+        if (!amount || amount <= 0n) return bad('pick how much to sell');
+        if (amount > from.balance) return bad('more than you have');
+        if (B.at == null) return bad('balances still loading');
+        setHole('scan');
+        try { go('swapReview', { ...(await planSwap(from, to, amount)), sell: true }); } catch (e) { bad(e.message.slice(0, 140)); }
+      },
+    });
+    function bad(m) { setHole('glitch'); setErr(m); }
+    function est() {
+      const v = C.parseUnits($('#amt').value, from.decimals), u = v && pxF != null ? (Number(v) / 10 ** from.decimals) * pxF : null;
+      $('#sest').innerHTML = u == null ? '&nbsp;' : `≈ ${usd(u)} <span class="mut">→</span> about ${pxT ? (u / pxT).toLocaleString('en-US', { maximumFractionDigits: to.decimals > 6 ? 5 : 2 }) : '?'} ${esc(to.sym)}`;
+    }
+    $('#amt').addEventListener('input', () => { document.querySelectorAll('.pcts button').forEach((x) => x.classList.remove('on')); est(); });
+    est();
+  },
+
   tok(t) {
     if (!t?.mint) return go('market');
     const held = B.assets.find((x) => x.mint === t.mint || (t.mint === SW.WSOL && x.id === 'sol'));
@@ -2053,7 +2188,7 @@ Object.assign(SCREENS, {
 
   swapReview(p) {
     render(`<div class="scr">
-      ${top('swap', 'SWAP · REVIEW', 0)}
+      ${p.sell ? top('sell', 'SELL · REVIEW', 0, p.from.id) : top('swap', 'SWAP · REVIEW', 0)}
       <div style="margin-top:2px">${hole(p.block ? 'quake' : 'lens', 92)}</div>
       <div style="text-align:center"><div class="xs mut">${fmtA(p.from, p.amount)} ${esc(p.from.sym)}${p.usdIn != null ? ' · ≈ ' + usd(p.usdIn) : ''}</div>
       <div style="font-size:22px;font-weight:500;margin-top:4px">≈ ${fmtA(p.to, p.q.outAmount)} ${esc(p.to.sym)}</div>
@@ -2062,17 +2197,19 @@ Object.assign(SCREENS, {
       ${checksHtml(p.checks)}
       ${err()}
       <div class="grow"></div>
-      ${p.block ? `<button type="button" class="btn" disabled>[ ${esc(p.block)} ]</button>` : holdBtn('swap', 'HOLD TO SWAP · REAL')}
+      ${p.block ? `<button type="button" class="btn" disabled>[ ${esc(p.block)} ]</button>` : holdBtn('swap', p.sell ? 'HOLD TO SELL · REAL' : 'HOLD TO SWAP · REAL')}
     </div>`, {
       async swap() {
         if (Date.now() - p.at > 45000 && !p.sent) { // never re-quote once something was signed
           setHole('scan'); toast('quote expired · refreshed');
-          try { return go('swapReview', await planSwap(p.from, p.to, p.amount)); } catch (e) { setHole('glitch'); return setErr(e.message.slice(0, 140)); }
+          try { return go('swapReview', { ...(await planSwap(p.from, p.to, p.amount)), sell: p.sell }); } catch (e) { setHole('glitch'); return setErr(e.message.slice(0, 140)); }
         }
         setHole('swallow'); setErr('');
         try {
           const id = await doSwap(p);
           if (p.chain === 'sol' && p.to.mint && p.to.mint !== SW.WSOL) rememberMints([{ mint: p.to.mint, decimals: p.to.decimals, sym: p.to.sym, verified: !p.to.unknown, icon: p.to.icon }]);
+          const outPx = p.to.cg && pxNow()?.[p.to.cg], outUsd = outPx != null ? (Number(p.q.outAmount) / 10 ** p.to.decimals) * outPx : p.usdIn;
+          bookTrade(p.to, 'buy', p.q.outAmount, p.usdIn, id); bookTrade(p.from, 'sell', p.amount, outUsd, id);
           addLog({ kind: 'swap', chain: p.chain, amount: `${fmtA(p.from, p.amount)} ${p.from.sym} →`, sym: p.to.sym, id });
           B.at = null; go('sent', { chain: p.chain, id });
         } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
