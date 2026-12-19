@@ -4,3 +4,6 @@ dist/
 program/target/
 program/dist/*-keypair.json
 preview/dist/
+ad/*.mp4
+ad/.render/
+ad/stills/

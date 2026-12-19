@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Void Wallet ad</title>
+<meta name="claude:search" content="A 30-second ad film for Void Wallet, a quantum-proof crypto wallet browser extension. A ray-traced black hole shakes as the camera circles its glowing ring, dives in past the wallet's features, and crosses into a quantum state before the logo lands. Black and red, minimal monospace type, with a dramatic synthesized score. Press play to watch it with sound.">
+<style>
+@font-face{font-family:'JB';src:url(jbmono.woff2) format('woff2');font-weight:100 800;font-display:block}
+:root{color-scheme:dark;--red:#ff3344;--ink:#eeeaea;--mut:#9a9696}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#000;color:var(--ink);font:16px/1.5 'JB',ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+#wrap{position:fixed;inset:0;display:grid;place-items:center}
+#stage{position:relative;width:min(100vw,calc(100vh*16/9));height:min(100vh,calc(100vw*9/16));container-type:size;overflow:hidden;background:#000;cursor:pointer}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.tx{position:absolute;opacity:0;white-space:pre;text-shadow:0 0 1.6cqw rgba(0,0,0,.85),0 0 .4cqw rgba(0,0,0,.9);pointer-events:none}
+.red{color:var(--red)}
+.cap{left:0;right:0;text-align:center}
+#scrim{position:absolute;inset:auto 0 0 0;height:48cqh;background:linear-gradient(to top,rgba(0,0,0,.78),rgba(0,0,0,.45) 45%,rgba(0,0,0,0));opacity:0;pointer-events:none}
+.nar{left:6.5cqw;font-size:2.3cqw;font-weight:500;letter-spacing:-.015em}
+#n1{bottom:18.2cqh}#n2{bottom:12cqh}
+.feat{left:6.5cqw;bottom:12cqh}
+.feat b{display:block;font-size:2.8cqw;font-weight:600;letter-spacing:-.015em}
+.feat>span{display:block;margin-top:.9cqh;font-size:1.22cqw;color:#c9c3c3}
+#rd{right:6.5cqw;bottom:12.4cqh;font-size:1.05cqw;color:#8c8888;text-align:right}
+#q1{top:68cqh;font-size:4.4cqw;font-weight:650;letter-spacing:-.02em}
+#q2,#q3{font-size:1.3cqw}
+#q2{top:78.5cqh;color:#b8b2b2}
+#q3{top:82.6cqh;color:#b8b2b2}
+#end{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;opacity:0;pointer-events:none}
+#end .glow{position:absolute;left:50%;top:41%;width:60cqh;height:60cqh;transform:translate(-50%,-50%);background:radial-gradient(closest-side,rgba(255,51,68,.16),rgba(255,51,68,0))}
+#logo{position:relative;width:21cqh;height:21cqh;margin-top:-6cqh}
+#wm{position:relative;margin-top:3.2cqh;font-size:4.2cqw;font-weight:700;letter-spacing:-.02em;white-space:pre}
+#tg{position:relative;margin-top:.6cqh;font-size:1.65cqw;white-space:pre;opacity:0}
+#sm{position:absolute;left:0;right:0;bottom:7cqh;text-align:center;font-size:1.05cqw;color:#8c8888;white-space:pre;opacity:0}
+#bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.08)}
+#prog{display:block;height:100%;width:0;background:var(--red)}
+button{font:inherit;font-size:15px;color:var(--ink);background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.28);padding:12px 20px;min-height:44px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--red);outline:none}
+button:disabled{opacity:.6;cursor:progress}
+#play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:16px;padding:14px 26px}
+#ctl{position:absolute;right:16px;top:16px;display:flex;gap:8px;opacity:0;transition:opacity .25s}
+#stage:hover #ctl,#ctl:focus-within{opacity:1}
+.render #play,.render #ctl,.render #bar{display:none}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="gl" aria-label="Ad film: a black hole, then a quantum state, then the Void Wallet logo"></canvas>
+    <div id="scrim"></div>
+    <div class="tx nar" id="n1"></div>
+    <div class="tx nar" id="n2"></div>
+    <div id="feats"></div>
+    <div class="tx" id="rd"></div>
+    <div class="tx cap" id="q1"></div>
+    <div class="tx cap" id="q2"></div>
+    <div class="tx cap" id="q3"></div>
+    <div id="end">
+      <div class="glow"></div>
+      <svg id="logo" viewBox="-170 -170 340 340" aria-hidden="true"><g transform="rotate(141.55) scale(1 .4789)"><g id="lspin"><g transform="scale(1 2.08812) rotate(-141.55)"><path d="M-69.0 116.0C-66.2 115.8 -63.0 115.4 -61.8 115.2C-60.7 115.0 -58.4 114.6 -56.9 114.3C-50.4 113.2 -39.8 110.7 -36.1 109.4C-35.3 109.1 -33.6 108.6 -32.2 108.2C-30.8 107.8 -29.4 107.3 -29.1 107.2C-28.7 107.0 -26.1 106.1 -23.2 105.1C-20.4 104.2 -17.9 103.3 -17.7 103.2C-17.5 103.0 -16.5 102.6 -15.4 102.2C-13.0 101.4 -8.6 99.6 -7.8 99.2C-7.5 99.0 -7.1 98.8 -6.9 98.8C-6.8 98.8 -5.3 98.2 -3.7 97.5C-2.0 96.7 -0.0 95.8 0.7 95.4C6.6 92.7 20.0 85.9 23.4 83.9C24.0 83.5 25.1 82.9 25.9 82.5C29.9 80.3 44.6 71.1 49.4 67.8C55.8 63.3 64.3 57.2 66.8 55.2C67.0 55.0 68.8 53.6 70.7 52.1C72.6 50.6 74.3 49.3 74.4 49.2C74.4 49.1 75.7 48.0 77.2 46.8C78.7 45.6 80.6 44.0 81.5 43.2C82.5 42.3 84.3 40.8 85.5 39.7C93.0 33.1 105.5 20.6 111.5 13.7C112.8 12.2 113.9 10.9 114.0 10.8C114.1 10.7 115.3 9.4 116.5 7.8C117.8 6.3 118.9 4.9 119.0 4.8C119.2 4.7 121.0 2.4 123.0 -0.2C125.1 -3.0 127.0 -5.4 127.2 -5.6C127.4 -5.8 128.2 -7.0 129.0 -8.2C129.8 -9.4 131.1 -11.3 131.9 -12.3C133.3 -14.3 137.1 -20.5 138.8 -23.5C139.3 -24.5 140.2 -26.0 140.7 -26.9C144.9 -34.0 149.5 -45.0 151.9 -53.4C153.7 -59.7 154.0 -61.0 154.9 -68.6C155.6 -74.1 155.1 -83.3 154.1 -86.8C153.9 -87.4 153.4 -89.0 153.0 -90.2C151.9 -93.7 149.0 -99.6 147.2 -101.9C142.8 -107.6 136.9 -112.4 131.2 -115.1C130.3 -115.5 129.2 -116.0 128.9 -116.2C128.5 -116.3 127.8 -116.6 127.4 -116.8C126.9 -116.9 125.7 -117.3 124.7 -117.7C121.8 -118.8 118.3 -119.7 111.7 -120.8C108.0 -121.5 106.3 -121.5 97.4 -121.5C87.6 -121.5 81.5 -121.1 76.4 -120.1C75.5 -119.9 73.4 -119.5 71.5 -119.2C69.7 -118.9 67.3 -118.5 66.2 -118.2C60.1 -116.9 57.7 -116.3 56.1 -115.7C55.1 -115.4 54.1 -115.1 53.8 -115.1C52.2 -115.1 31.0 -107.9 26.5 -105.8C25.8 -105.4 24.6 -105.0 23.9 -104.8C23.3 -104.5 22.6 -104.2 22.5 -104.0C22.4 -103.9 22.1 -103.7 21.8 -103.7C21.5 -103.7 20.1 -103.2 18.7 -102.5C17.3 -101.9 15.0 -100.8 13.6 -100.1C10.7 -98.8 -3.5 -91.6 -4.9 -90.8C-7.0 -89.6 -8.5 -88.8 -10.3 -87.8C-11.3 -87.2 -14.5 -85.3 -17.4 -83.6C-20.3 -81.9 -23.2 -80.2 -23.7 -79.8C-25.0 -79.0 -25.2 -78.9 -26.6 -77.8C-27.2 -77.3 -28.0 -76.7 -28.3 -76.6C-28.9 -76.4 -36.5 -71.5 -36.9 -71.1C-37.0 -71.0 -37.5 -70.6 -38.1 -70.2C-42.4 -67.3 -43.7 -66.3 -43.9 -66.1C-44.0 -66.0 -44.8 -65.4 -45.7 -64.7C-47.1 -63.8 -49.3 -62.1 -52.1 -60.0C-52.2 -59.8 -53.7 -58.7 -55.4 -57.4C-57.0 -56.1 -58.9 -54.6 -59.4 -54.1C-60.0 -53.6 -61.1 -52.7 -61.9 -52.1C-71.8 -44.1 -88.6 -28.0 -96.2 -19.1C-97.2 -17.9 -98.4 -16.6 -98.9 -16.1C-100.3 -14.6 -105.6 -8.1 -108.4 -4.4C-109.8 -2.5 -111.2 -0.7 -111.4 -0.5C-111.6 -0.3 -111.9 0.1 -112.2 0.5C-112.5 0.9 -113.0 1.6 -113.3 2.0C-115.6 5.0 -123.2 16.9 -123.2 17.4C-123.2 17.5 -123.5 18.0 -123.8 18.5C-126.8 22.7 -134.1 38.4 -135.6 43.8C-135.8 44.7 -136.1 45.5 -136.3 45.7C-136.4 45.9 -136.7 46.6 -136.9 47.4C-137.0 48.1 -137.4 49.6 -137.7 50.7C-140.1 59.0 -141.0 71.0 -140.0 77.7C-139.5 80.7 -138.6 84.4 -138.2 85.3C-138.1 85.7 -137.7 86.8 -137.4 87.7C-136.6 90.0 -133.7 95.5 -132.7 96.5C-132.3 97.0 -131.8 97.6 -131.7 97.9C-131.2 98.9 -127.2 102.8 -124.7 104.9C-122.7 106.5 -117.6 109.8 -117.1 109.8C-117.0 109.8 -116.0 110.3 -114.8 110.8C-112.0 112.1 -106.3 114.0 -103.2 114.6C-101.8 114.9 -100.1 115.3 -99.4 115.5C-98.7 115.7 -95.7 116.0 -92.9 116.2C-90.0 116.4 -87.6 116.6 -87.4 116.7C-86.8 117.0 -74.1 116.5 -69.0 116.0ZM-89.1 91.6C-96.2 90.4 -100.2 89.3 -104.5 87.3C-105.8 86.7 -107.0 86.2 -107.1 86.2C-107.7 86.2 -112.8 82.3 -114.7 80.4C-118.1 77.0 -119.7 74.9 -121.5 71.0C-123.9 66.0 -125.5 57.9 -125.1 52.6C-124.9 49.6 -123.9 43.1 -123.4 41.0C-122.2 36.3 -121.1 33.0 -120.9 32.7C-120.7 32.5 -120.5 32.1 -120.5 31.9C-120.5 31.6 -120.2 30.7 -119.9 30.0C-119.5 29.3 -119.2 28.5 -119.2 28.3C-119.2 28.1 -118.8 27.2 -118.4 26.2C-117.9 25.3 -117.6 24.4 -117.5 24.3C-117.5 23.4 -111.1 11.5 -108.3 7.2C-107.4 5.7 -106.6 4.4 -106.6 4.3C-106.6 4.2 -106.0 3.3 -105.3 2.4C-104.6 1.4 -102.9 -0.8 -101.5 -2.7C-100.2 -4.7 -99.0 -6.3 -98.9 -6.4C-98.8 -6.5 -97.9 -7.6 -96.9 -8.9C-86.1 -22.6 -68.8 -39.9 -54.2 -51.6C-52.7 -52.8 -50.8 -54.3 -50.1 -54.9C-49.4 -55.4 -48.6 -56.0 -48.3 -56.2C-48.0 -56.4 -47.6 -56.7 -47.4 -56.9C-46.9 -57.3 -42.7 -60.4 -38.7 -63.2C-37.1 -64.4 -35.6 -65.5 -35.4 -65.7C-35.2 -65.8 -34.5 -66.3 -33.7 -66.7C-33.0 -67.2 -32.3 -67.6 -32.2 -67.7C-31.9 -68.1 -23.8 -73.3 -20.6 -75.2C-19.4 -76.0 -18.3 -76.7 -18.3 -76.8C-18.2 -77.0 -18.0 -77.1 -17.8 -77.1C-17.6 -77.1 -16.6 -77.6 -15.6 -78.2C-14.7 -78.9 -12.6 -80.0 -11.1 -80.8C-9.6 -81.7 -7.5 -82.8 -6.4 -83.4C-4.0 -84.7 2.2 -88.0 3.4 -88.5C3.8 -88.8 5.6 -89.6 7.4 -90.5C10.8 -92.2 15.0 -94.1 15.2 -94.1C15.3 -94.1 15.9 -94.3 16.5 -94.5C24.5 -98.0 32.0 -100.8 38.7 -102.7C40.1 -103.1 41.6 -103.6 42.0 -103.7C43.6 -104.3 46.5 -105.0 49.5 -105.7C51.2 -106.1 53.5 -106.7 54.7 -107.1C55.9 -107.4 58.4 -107.9 60.2 -108.1C62.0 -108.3 64.0 -108.6 64.7 -108.7C67.1 -109.4 78.5 -110.1 82.5 -110.0C87.6 -109.7 93.6 -109.1 94.8 -108.7C95.4 -108.5 96.9 -108.3 98.2 -108.2C99.5 -108.1 101.0 -107.7 101.5 -107.4C102.1 -107.1 103.3 -106.5 104.2 -106.2C110.8 -104.0 117.9 -98.7 121.4 -93.5C123.2 -90.8 125.4 -86.9 125.4 -86.2C125.4 -85.9 125.5 -85.5 125.7 -85.2C126.6 -83.4 127.7 -76.6 127.7 -72.6C127.7 -69.8 126.9 -62.8 126.2 -59.9C125.2 -55.3 124.6 -53.2 124.0 -51.8C123.6 -51.0 123.4 -50.2 123.4 -50.0C123.4 -49.8 123.1 -49.2 122.9 -48.6C122.6 -48.0 122.2 -46.9 121.9 -46.2C121.6 -45.4 121.1 -44.1 120.9 -43.4C120.3 -41.8 115.4 -32.4 114.2 -30.5C113.7 -29.7 113.4 -29.0 113.4 -28.8C113.4 -28.6 113.1 -28.2 112.8 -27.8C112.5 -27.4 111.5 -26.0 110.7 -24.6C109.9 -23.2 108.9 -21.6 108.5 -21.1C105.4 -16.5 103.9 -14.5 97.3 -5.8C96.7 -5.2 95.5 -3.7 94.5 -2.5C93.4 -1.3 92.3 -0.0 92.0 0.3C90.8 1.8 88.6 3.9 88.5 3.7C88.4 3.6 88.6 3.3 88.9 3.0C89.6 2.3 92.9 -2.1 95.5 -5.7C97.4 -8.5 102.2 -16.5 103.8 -19.6C107.0 -25.8 110.0 -34.3 110.7 -39.4C111.7 -46.0 111.5 -49.5 109.9 -54.9C107.2 -64.2 99.5 -70.2 87.2 -72.6C83.2 -73.4 73.9 -73.6 68.0 -72.9C65.2 -72.6 62.3 -72.2 61.7 -72.1C61.0 -71.9 59.2 -71.5 57.5 -71.2C51.9 -70.2 37.9 -66.0 33.9 -64.3C33.3 -64.0 32.0 -63.5 30.9 -63.1C29.8 -62.7 28.7 -62.2 28.5 -62.1C28.3 -62.0 27.5 -61.6 26.7 -61.3C24.6 -60.5 18.2 -57.5 13.7 -55.3C12.7 -54.8 5.9 -51.2 4.9 -50.6C3.6 -49.9 -2.7 -46.0 -4.2 -45.1C-5.0 -44.5 -6.2 -43.9 -6.7 -43.6C-8.0 -42.8 -16.3 -37.3 -16.8 -36.9C-17.0 -36.7 -17.5 -36.3 -17.9 -36.1C-19.0 -35.3 -25.7 -30.3 -25.9 -30.1C-26.0 -30.0 -26.6 -29.5 -27.2 -29.1C-27.9 -28.6 -28.5 -28.2 -28.6 -28.1C-28.6 -28.0 -29.8 -27.1 -31.1 -26.1C-32.3 -25.1 -33.9 -23.8 -34.6 -23.2C-35.2 -22.6 -37.6 -20.5 -39.9 -18.5C-51.4 -8.4 -63.3 4.6 -71.0 16.0C-78.6 27.1 -83.9 38.5 -85.9 48.1C-87.0 53.2 -87.0 60.6 -85.9 64.3C-84.5 69.5 -82.0 73.3 -78.0 76.5C-75.9 78.3 -71.5 80.8 -70.6 80.8C-70.4 80.8 -70.0 81.0 -69.6 81.2C-68.6 81.8 -66.1 82.4 -62.7 83.1C-58.6 83.8 -47.7 83.9 -42.9 83.2C-37.4 82.4 -32.5 81.6 -30.4 81.0C-29.3 80.7 -27.3 80.2 -26.1 79.9C-24.8 79.5 -22.8 78.9 -21.7 78.6C-20.6 78.2 -18.6 77.6 -17.2 77.2C-15.8 76.8 -14.5 76.3 -14.2 76.2C-13.9 76.0 -13.2 75.8 -12.6 75.7C-12.0 75.6 -11.5 75.3 -11.4 75.1C-11.3 75.0 -10.8 74.8 -10.3 74.9C-9.5 74.9 -9.6 75.0 -10.9 75.6C-15.4 77.7 -17.2 78.5 -18.7 79.0C-19.6 79.4 -20.5 79.7 -20.7 79.9C-20.9 80.0 -22.0 80.4 -23.2 80.8C-24.4 81.2 -27.0 82.1 -29.1 82.8C-31.1 83.5 -33.8 84.4 -35.2 84.8C-36.6 85.2 -38.8 85.9 -40.2 86.4C-41.6 86.8 -43.3 87.3 -44.1 87.5C-48.1 88.4 -51.3 89.2 -53.7 89.7C-55.2 90.0 -57.1 90.4 -57.9 90.7C-58.8 91.0 -60.4 91.2 -61.4 91.2C-62.5 91.2 -64.9 91.4 -66.7 91.7C-71.1 92.3 -85.3 92.3 -89.1 91.6ZM-47.7 57.2C-54.9 56.7 -60.4 54.3 -63.8 50.3C-65.1 48.7 -65.7 47.7 -66.7 45.0C-67.3 43.6 -67.4 42.5 -67.4 38.7C-67.4 34.5 -67.3 33.6 -66.4 30.8C-64.8 25.2 -63.0 21.3 -59.3 15.0C-57.7 12.3 -54.4 7.4 -53.0 5.7C-52.8 5.5 -52.3 4.8 -51.9 4.2C-51.4 3.5 -50.8 2.8 -50.6 2.5C-50.3 2.2 -49.6 1.4 -48.9 0.6C-45.3 -3.8 -36.4 -13.0 -30.9 -17.8C-25.0 -23.0 -25.3 -22.8 -22.7 -24.8C-21.4 -25.8 -20.2 -26.8 -19.9 -27.0C-19.6 -27.2 -18.8 -27.8 -18.1 -28.4C-17.3 -28.9 -16.6 -29.5 -16.4 -29.7C-16.2 -29.8 -15.2 -30.5 -14.2 -31.2C-13.2 -31.9 -12.3 -32.6 -12.2 -32.7C-11.5 -33.5 3.0 -42.8 7.4 -45.2C12.0 -47.7 25.0 -54.1 25.6 -54.1C25.7 -54.1 26.4 -54.4 27.1 -54.7C31.4 -56.6 39.6 -59.4 45.3 -60.8C52.4 -62.5 55.9 -62.9 62.9 -62.9C68.3 -62.9 69.6 -62.8 72.0 -62.1C82.5 -59.4 87.8 -51.7 86.2 -41.4C85.5 -36.7 84.8 -34.3 83.4 -30.9C83.0 -30.2 82.6 -29.0 82.4 -28.4C82.1 -27.7 81.7 -26.9 81.5 -26.6C81.1 -26.0 80.9 -26.1 79.6 -27.3C78.6 -28.2 77.4 -28.9 76.3 -29.2C72.9 -30.2 64.9 -29.7 59.7 -28.2C56.9 -27.4 50.9 -25.4 50.2 -25.1C49.8 -24.9 48.7 -24.5 47.7 -24.1C41.6 -21.7 31.2 -16.3 23.5 -11.7C17.1 -7.8 6.0 -0.2 2.2 2.7C2.0 2.9 0.8 3.8 -0.4 4.8C-1.7 5.8 -3.3 7.1 -3.9 7.7C-4.5 8.2 -5.6 9.0 -6.2 9.5C-6.8 10.0 -7.8 10.8 -8.4 11.3C-9.0 11.9 -10.9 13.7 -12.7 15.3C-29.4 30.6 -38.8 44.7 -37.9 52.8C-37.8 54.0 -37.5 55.3 -37.2 55.7C-36.9 56.2 -36.9 56.6 -37.1 56.8C-37.5 57.2 -43.8 57.4 -47.7 57.2ZM-18.6 49.2C-21.7 48.5 -23.0 47.5 -23.7 45.1C-24.2 43.6 -24.2 43.3 -23.8 41.2C-23.0 37.6 -19.8 31.9 -16.5 27.8C-11.1 21.3 -1.9 12.6 4.4 7.8C5.4 7.1 6.6 6.2 7.0 5.9C8.3 4.9 11.1 2.9 12.2 2.2C12.7 1.8 13.3 1.4 13.5 1.3C14.1 0.8 17.3 -1.2 19.7 -2.6C22.7 -4.5 29.7 -8.4 31.3 -9.1C31.7 -9.3 33.2 -9.9 34.5 -10.6C35.8 -11.2 37.0 -11.7 37.1 -11.7C37.2 -11.7 38.2 -12.1 39.2 -12.6C41.4 -13.6 44.8 -14.7 48.4 -15.6C50.2 -16.1 52.1 -16.2 55.2 -16.2C60.2 -16.2 61.4 -15.8 62.9 -13.7C64.0 -12.0 64.2 -10.3 63.5 -7.9C62.9 -5.6 60.4 -0.3 59.7 0.2C59.5 0.3 59.2 0.7 59.0 1.2C56.7 5.5 43.1 19.3 36.7 23.9C36.1 24.3 35.1 25.0 34.6 25.5C33.5 26.4 30.4 28.6 24.9 32.4C22.5 34.0 20.1 35.6 19.6 35.9C19.1 36.2 18.6 36.5 18.5 36.5C18.4 36.5 17.5 37.0 16.5 37.7C14.3 39.1 3.0 44.6 1.2 45.2C0.5 45.4 -0.2 45.7 -0.4 45.8C-0.7 46.1 -6.2 47.8 -9.2 48.6C-11.4 49.2 -16.9 49.6 -18.6 49.2Z" fill="#FF3344" fill-rule="evenodd"/></g></g></g></svg>
+      <div id="wm"><span></span><span class="red"></span><span></span></div>
+      <div id="tg">The quantum-proof wallet.</div>
+      <div id="sm">Chrome extension · Solana, Bitcoin, Ethereum and 6 more chains</div>
+    </div>
+    <button id="play" type="button" disabled>Preparing sound…</button>
+    <div id="ctl"><button id="snd" type="button">Sound on</button><button id="fs" type="button">Full screen</button></div>
+    <div id="bar"><i id="prog"></i></div>
+  </div>
+</div>
+
+<script>
+{
+// ============================================================ shared timing
+// 100 BPM: a beat is 0.6 s, a 16th 0.15 s, a bar 2.4 s. Every cut lands on the grid.
+const LEN = 30, BAR = 2.4, S16 = .15;
+const CUT = 20.4;      // crossing the horizon: picture and sound cut out
+const QIN = 21.0;      // the quantum state fades up
+const SLAM = 26.4;     // the state collapses into the logo
+
+// Drum hits drive the score and the camera shake alike.
+function drumHits() {
+  const h = [];
+  h.push({ t: BAR, v: 1.15, big: 1 });
+  for (let b = 1; b <= 2; b++) for (const [s, v] of [[0, .9], [6, .72], [11, .55], [14, .62]]) if (!(b === 1 && s === 0)) h.push({ t: b * BAR + s * S16, v });
+  h.push({ t: 3 * BAR, v: 1.1, big: 1 });
+  for (let b = 3; b <= 7; b++) {
+    const k = (b - 3) / 4;
+    for (const [s, v] of [[0, .85], [3, .5], [6, .72], [8, .55], [11, .62], [12, .36], [14, .66], [15, .42]]) if (!(b === 3 && s === 0)) h.push({ t: b * BAR + s * S16, v: v * (.78 + .32 * k) });
+  }
+  let t = 8 * BAR, dt = S16;           // the last bar: a roll that speeds up into the horizon
+  while (t < CUT - .07) { h.push({ t, v: .5 + .55 * (t - 8 * BAR) / (CUT - 8 * BAR) }); dt = Math.max(.042, dt * .9); t += dt; }
+  return h;
+}
+const HITS = drumHits();
+const impulse = (t) => { let s = 0; for (const h of HITS) { const d = t - h.t; if (d >= 0 && d < .9) s += h.v * Math.exp(-d * 7) * (h.big ? 1.6 : 1); } return s; };
+
+// ============================================================ helpers
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ss = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+const eo = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+// monotone cubic keyframes (Fritsch-Carlson): smooth camera moves, no overshoot
+function track(keys) {
+  const n = keys.length, T = keys.map((k) => k[0]), V = keys.map((k) => k[1]), d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d[i] = (V[i + 1] - V[i]) / (T[i + 1] - T[i]);
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+    if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+  }
+  return (t) => {
+    if (t <= T[0]) return V[0];
+    if (t >= T[n - 1]) return V[n - 1];
+    let i = 0; while (t > T[i + 1]) i++;
+    const h = T[i + 1] - T[i], s = (t - T[i]) / h, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * V[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * V[i + 1] + (s3 - s2) * h * m[i + 1];
+  };
+}
+const L = Math.log;
+const TR = {
+  ld: track([[0, L(44)], [2.4, L(31)], [4.8, L(25)], [7.2, L(19)], [9.6, L(13)], [12, L(9)], [14.4, L(6.3)], [16.8, L(4.4)], [19.2, L(3.0)], [20.0, L(2.1)], [20.4, L(1.04)]]),
+  el: track([[0, 1.8], [2.4, 3.2], [7.2, 6.5], [12, 9.5], [16.8, 13], [19.2, 18], [20.4, 24]]),
+  az: track([[0, -.75], [2.4, -.55], [7.2, .25], [12, .9], [16.8, 1.45], [20.4, 1.85]]),
+  roll: track([[0, .06], [2.4, .11], [4.8, .03], [7.2, -.08], [12, .04], [16.8, -.03], [20.4, 0]]),
+  fov: track([[0, .165], [2.4, .215], [7.2, .34], [12, .48], [16.8, .62], [19.2, .9], [20.4, 1.3]]),
+  lx: track([[0, -3.2], [2.4, -6], [4.8, -6.6], [7.2, -3.8], [9.6, -.9], [12, 0], [20.4, 0]]),
+  ly: track([[0, .4], [2.4, .8], [7.2, .4], [9.6, 0], [15.6, 0], [18, -.7], [19.2, -1.25], [20.4, -1.1]]),
+  sh: track([[0, .05], [2.3, .1], [2.45, .32], [7.2, .4], [12, .55], [16.8, .8], [19.2, 1.1], [20.4, 1.75]]),
+  ex: track([[0, 1.25], [19.4, 1.3], [20.1, 1.9], [20.4, 3.2]]),
+};
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => mul(a, 1 / Math.hypot(a[0], a[1], a[2]));
+function look(pos, target, roll, yaw = 0, pitch = 0) {
+  let fw = norm(sub(target, pos)), rt = norm(cross([0, 1, 0], fw)), up = cross(fw, rt);
+  fw = norm(add(fw, add(mul(rt, yaw), mul(up, pitch)))); rt = norm(cross(up, fw)); up = cross(fw, rt);
+  const c = Math.cos(roll), s = Math.sin(roll);
+  return { pos, fw, rt: add(mul(rt, c), mul(up, s)), up: add(mul(up, c), mul(rt, -s)) };
+}
+const orbitPos = (d, el, az) => [d * Math.cos(el) * Math.sin(az), d * Math.sin(el), -d * Math.cos(el) * Math.cos(az)];
+const nz = (t, s) => .5 * Math.sin(t * 12.9 + s) + .3 * Math.sin(t * 23.3 + s * 2.1) + .2 * Math.sin(t * 39.7 + s * 3.7);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// the camera at time t, for the black-hole part
+function holeCam(t) {
+  const d = Math.exp(TR.ld(t)), el = TR.el(t) * Math.PI / 180, az = TR.az(t), fov0 = TR.fov(t);
+  const imp = impulse(t), amp = (TR.sh(t) + imp * .8) * (reduce ? .2 : 1);
+  const pos = orbitPos(d, el, az), b0 = look(pos, [0, 0, 0], 0);
+  const target = add(mul(b0.rt, TR.lx(t)), mul(b0.up, TR.ly(t)));
+  const fov = fov0 * (1 - .025 * imp);
+  const c = look(pos, target, TR.roll(t) + amp * .012 * nz(t, 7.3), amp * fov * .045 * nz(t, 1.1), amp * fov * .045 * nz(t, 4.2));
+  return { ...c, d, fov, amp, imp };
+}
+
+// ============================================================ shaders
+const VERT = `#version 300 es
+in vec2 a; out vec2 vUv;
+void main(){ vUv = a * .5 + .5; gl_Position = vec4(a, 0., 1.); }`;
+
+// Each pixel follows a light ray backwards through Schwarzschild spacetime (units of the
+// horizon radius), so the disk behind the hole bends over and under it, the shadow and photon
+// ring sit where physics puts them, starlight is lensed, and the side of the disk turning
+// towards the camera is Doppler-brightened. Adapted from the wallet's own src/blackhole.js.
+const HOLE = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform vec2 uRes;
+uniform vec3 uCam, uFw, uRt, uUp;
+uniform float uFov, uT, uSpin, uBright, uExpo, uRin, uRout;
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float h31(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn(vec3 x){
+  vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p){ float s = 0., a = .5; for (int i = 0; i < 5; i++){ s += a * vn(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= .5; } return s; }
+vec3 pal(float x){
+  x = max(x, 0.);
+  vec3 c = mix(vec3(.03, 0., .004), vec3(.42, .02, .035), smoothstep(0., .35, x));
+  c = mix(c, vec3(1., .16, .2), smoothstep(.3, .7, x));
+  c = mix(c, vec3(1., .5, .42), smoothstep(.7, 1.05, x));
+  return mix(c, vec3(1., .93, .89), smoothstep(1.05, 1.6, x));
+}
+const float OM = 8.;
+float spots(vec3 c){
+  float s = 0.;
+  for (int k = 0; k < 4; k++){
+    float rk = 3.3 + float(k) * 1.5, ph = float(k) * 2.4;
+    float ak = ph + OM * pow(rk, -1.5) * uSpin;
+    vec2 rad = vec2(cos(ak), sin(ak)), dd = c.xz - rad * rk;
+    float along = dot(dd, vec2(-rad.y, rad.x)), across = dot(dd, rad);
+    s += exp(-along * along / .7 - across * across / .07);
+  }
+  return s;
+}
+float dens(float ang, float r, float t, float seed){
+  float a = ang - OM * pow(r, -1.5) * t;
+  float n = fbm(vec3(cos(a) * 1.6, sin(a) * 1.6, r * 1.7) + seed);
+  float fine = fbm(vec3(cos(a) * 6., sin(a) * 6., r * 4.5) + seed * 1.7);
+  return smoothstep(.28, .8, n * .65 + fine * .45);
+}
+vec4 disk(vec3 c, float r, vec3 v){
+  float ang = atan(c.z, c.x);
+  const float P = 8.;
+  float tA = mod(uSpin, P), tB = mod(uSpin + P * .5, P);
+  float wA = sin(3.14159 * tA / P); wA *= wA;
+  float d = mix(dens(ang, r, tB, 7.3), dens(ang, r, tA, 0.), wA);
+  float fl = .66 + .68 * vn(vec3(cos(ang - OM * pow(r, -1.5) * uSpin) * 3.5, sin(ang - OM * pow(r, -1.5) * uSpin) * 3.5, r * 1.6 + uT * 1.1));
+  d = (.22 + .95 * d) * fl + spots(c) * .5;
+  float x = uRin / r;
+  float T = pow(x, .75) * pow(max(1. - sqrt(x), 0.), .25) / .49;
+  float edge = smoothstep(uRin, uRin + .6, r) * (1. - smoothstep(uRout - 4.5, uRout, r));
+  vec3 tv = normalize(vec3(-c.z, 0., c.x));
+  float b = sqrt(.5 / r);
+  float cs = dot(tv, -normalize(v));
+  float g = sqrt(1. - b * b) / (1. - b * cs) * sqrt(1. - 1. / r);
+  vec3 col = pal(T * g) * pow(g, 2.8) * (.3 + T) * d * uBright * 1.7;
+  col += vec3(1., .8, .74) * spots(c) * 1.3 * pow(g, 3.) * edge * uBright;
+  float al = clamp(d * edge * 1.15, 0., 1.) * clamp(T * 1.7 + .15, 0., 1.);
+  return vec4(col, al);
+}
+vec3 sky(vec3 d){
+  vec3 c = vec3(0.);
+  for (int l = 0; l < 3; l++){
+    float sc = l == 0 ? 18. : (l == 1 ? 42. : 95.);
+    vec3 g = d * sc, id = floor(g);
+    float h = h31(id + float(l) * 31.7);
+    if (h > (l == 0 ? .8 : .7)){
+      vec3 sp = normalize(id + vec3(h31(id + 3.1), h31(id + 5.7), h31(id + 9.3)));
+      float an = acos(clamp(dot(d, sp), -1., 1.)) * sc;
+      vec3 tint = mix(vec3(1., .84, .8), vec3(.86, .9, 1.), h31(id + 1.9));
+      float sz = l == 0 ? .05 : (l == 1 ? .07 : .09);
+      c += tint * smoothstep(sz, 0., an) * pow(h31(id + 7.7), 3.) * (l == 0 ? 7. : (l == 1 ? 4. : 2.4));
+    }
+  }
+  float band = exp(-pow(dot(d, normalize(vec3(.25, 1., .4))) * 3.4, 2.));
+  c += vec3(.15, .05, .055) * band * pow(fbm(d * 3. + 7.), 2.) * 1.3;
+  return c;
+}
+void main(){
+  vec2 sc = (vUv * 2. - 1.) * vec2(uRes.x / uRes.y, 1.) * uFov;
+  vec3 p = uCam, v = normalize(uFw + uRt * sc.x + uUp * sc.y);
+  vec3 hh = cross(p, v); float h2 = dot(hh, hh);
+  vec3 acc = vec3(0.); float a = 0., ring = 0.;
+  bool fell = false, gone = false;
+  float esc = max(length(uCam) + .5, 16.);
+  for (int i = 0; i < 320; i++){
+    float r = length(p);
+    float dt = clamp(.09 * r - .04, .008, 1.4);
+    v += -1.5 * h2 * p / pow(r, 5.) * dt;
+    vec3 pn = p + v * dt;
+    if (p.y * pn.y < 0.){
+      vec3 c = mix(p, pn, p.y / (p.y - pn.y));
+      float rc = length(c.xz);
+      if (rc > uRin && rc < uRout){ vec4 dk = disk(c, rc, v); acc += (1. - a) * dk.rgb * dk.a; a += (1. - a) * dk.a; }
+    }
+    ring += exp(-pow((r - 1.5) * 6., 2.)) * dt;
+    p = pn;
+    if (r < 1.){ fell = true; break; }
+    if (a > .985) break;
+    if (r > esc && dot(p, v) > 0.){ gone = true; break; }
+  }
+  if (gone) acc += (1. - a) * sky(normalize(v));
+  if (!fell) acc += (1. - a) * vec3(1., .42, .38) * ring * .22 * uBright;
+  o = vec4(1. - exp(-acc * uExpo), 1.);
+}`;
+
+// Inside: a hydrogen-like electron in a superposition of the 3d and 2p states. The
+// probability density |psi|^2 sloshes as the two energies beat against each other, and
+// single detections flicker where the probability is high.
+const QUANT = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform vec2 uRes;
+uniform vec3 uCam, uFw, uRt, uUp;
+uniform float uFov, uT, uScale, uBright, uFrame;
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 qpal(float x){
+  x = max(x, 0.);
+  vec3 c = mix(vec3(0.), vec3(.45, .02, .05), smoothstep(0., .3, x));
+  c = mix(c, vec3(1., .18, .25), smoothstep(.25, .75, x));
+  c = mix(c, vec3(1., .6, .56), smoothstep(.75, 1.3, x));
+  return mix(c, vec3(1., .95, .93), smoothstep(1.3, 2.2, x));
+}
+float rho(vec3 p){
+  float r = length(p) + 1e-4, ct = p.y / r, st = length(p.xz) / r, ph = atan(p.z, p.x);
+  float R32 = r * r * exp(-r / 3.) / 4.872, R21 = r * exp(-r * .5) / .7358;
+  float A = .8 * R32 * (3. * ct * ct - 1.) * .5;
+  float B = (.22 + .2 * sin(uT * .5)) * R32 * st * st;
+  float C = .32 * R21 * st;
+  float w = uT * 1.1;
+  float re = A + B * cos(2. * ph - w * .4) + C * cos(ph - w);
+  float im = B * sin(2. * ph - w * .4) + C * sin(ph - w);
+  return re * re + im * im;
+}
+void main(){
+  vec2 sc = (vUv * 2. - 1.) * vec2(uRes.x / uRes.y, 1.) * uFov;
+  vec3 ro = uCam, rd = normalize(uFw + uRt * sc.x + uUp * sc.y);
+  float Rb = 21. * uScale, b = dot(ro, rd), c = dot(ro, ro) - Rb * Rb, disc = b * b - c;
+  vec3 col = vec3(0.); float sum = 0.;
+  if (disc > 0.){
+    float s = sqrt(disc), t0 = max(-b - s, 0.), t1 = -b + s;
+    const int N = 72; float dt = (t1 - t0) / float(N);
+    float j = h21(gl_FragCoord.xy + fract(uFrame * .618) * 91.);
+    for (int i = 0; i < N; i++){
+      vec3 p = (ro + rd * (t0 + (float(i) + j) * dt)) / uScale;
+      float d = rho(p);
+      sum += d * dt / uScale;
+      col += qpal(d * 3.6) * pow(d, 1.5) * 1.6 * dt / uScale;
+    }
+  }
+  col *= uBright * .24;
+  float pr = 1. - exp(-sum * .09);
+  float sp = step(1. - pr * .045, h21(gl_FragCoord.xy * 1.37 + vec2(.71, .13) * uFrame));
+  col += sp * vec3(1., .82, .8) * uBright * 1.1;
+  o = vec4(1. - exp(-col * 1.3), 1.);
+}`;
+
+// Lens and film: bloom, chromatic fringing that grows with the shake, vignette, grain.
+const POST = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uS; uniform vec2 uRes;
+uniform float uFade, uFlash, uCA, uGrain, uFrame;
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main(){
+  vec2 uv = vUv, d = uv - .5;
+  vec3 c = vec3(texture(uS, uv + d * uCA).r, texture(uS, uv).g, texture(uS, uv - d * uCA).b);
+  vec3 bl = vec3(0.);
+  vec2 asp = vec2(uRes.y / uRes.x, 1.);
+  for (int i = 0; i < 24; i++){
+    float fi = float(i), an = fi * 2.39996, rr = .004 + .0032 * fi;
+    bl += max(texture(uS, uv + vec2(cos(an), sin(an)) * rr * asp).rgb - .42, 0.) * (1. - fi / 24.);
+  }
+  c += bl * .15 * vec3(1., .7, .7);
+  c *= 1. - .38 * smoothstep(.3, .95, length(d * vec2(1., .78)) * 1.3);
+  c *= uFade;
+  c += uFlash * vec3(1., .62, .62);
+  float g = h21(gl_FragCoord.xy + vec2(37.1, 91.7) * fract(uFrame * .1373)) - .5;
+  c += g * uGrain * (.55 + .45 * (1. - dot(min(c, 1.), vec3(.33))));
+  o = vec4(c, 1.);
+}`;
+
+// ============================================================ renderer
+const params = new URLSearchParams(location.search);
+const RENDER = params.has('render');
+if (RENDER) document.documentElement.classList.add('render');
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+let progH, progQ, progP, fbo, tex, texW = 0, texH = 0, quality = RENDER ? +(params.get('scale') || .5) : .6;
+const U = new Map();
+function compile(src, type) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(VERT, gl.VERTEX_SHADER)); gl.attachShader(p, compile(fs, gl.FRAGMENT_SHADER));
+  gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  U.set(p, u); return p;
+}
+let glOk = !!gl;
+if (glOk) {
+  try { progH = program(HOLE); progQ = program(QUANT); progP = program(POST); } catch (e) { console.error(e); glOk = false; }
+}
+if (glOk) {
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  tex = gl.createTexture(); fbo = gl.createFramebuffer();
+}
+function sizeCanvas() {
+  const r = cv.getBoundingClientRect(), dpr = RENDER ? 1 : Math.min(devicePixelRatio || 1, 1.5);
+  const w = Math.max(64, Math.round(r.width * dpr)), h = Math.max(36, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+function target(w, h) {
+  if (w === texW && h === texH) return;
+  texW = w; texH = h;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+}
+const f1 = (u, n, x) => u[n] && gl.uniform1f(u[n], x);
+const f2 = (u, n, x, y) => u[n] && gl.uniform2f(u[n], x, y);
+const f3 = (u, n, a) => u[n] && gl.uniform3f(u[n], a[0], a[1], a[2]);
+function camUniforms(u, c, w, h) { f2(u, 'uRes', w, h); f3(u, 'uCam', c.pos); f3(u, 'uFw', c.fw); f3(u, 'uRt', c.rt); f3(u, 'uUp', c.up); f1(u, 'uFov', c.fov); }
+
+function draw(t) {
+  if (!glOk) return { d: 0 };
+  sizeCanvas();
+  const W = cv.width, H = cv.height, w = Math.max(32, Math.round(W * quality)), h = Math.max(18, Math.round(H * quality));
+  const frame = Math.floor(t * 30);
+  let fade = 0, flash = 0, ca = .0012, info = { d: 0 };
+  target(w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, w, h);
+  if (t < CUT) {
+    const c = holeCam(t); info = c;
+    gl.useProgram(progH); const u = U.get(progH); camUniforms(u, c, w, h);
+    f1(u, 'uT', t); f1(u, 'uSpin', t * 1.05 + Math.pow(Math.max(0, t - 7.2), 2) * .045);
+    f1(u, 'uBright', 1 + .14 * c.imp); f1(u, 'uExpo', TR.ex(t)); f1(u, 'uRin', 2.6); f1(u, 'uRout', 12);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    fade = ss(.15, 2.3, t); ca = .0012 + .0035 * Math.min(c.amp, 2);
+  } else if (t >= QIN && t < SLAM) {
+    const az = .6 + .28 * (t - QIN), el = .38 + .07 * Math.sin(t * .4);
+    const c = { ...look(orbitPos(44, el, az), [0, -4, 0], .04), fov: .42 };
+    const grow = .82 * (.05 + .95 * eo((t - QIN) / 1.9)), shut = t > SLAM - .3 ? 1 - eo((t - (SLAM - .3)) / .3) * .985 : 1;
+    gl.useProgram(progQ); const u = U.get(progQ); camUniforms(u, c, w, h);
+    f1(u, 'uT', t - QIN + 3); f1(u, 'uScale', grow * shut); f1(u, 'uFrame', frame);
+    f1(u, 'uBright', ss(QIN, QIN + .9, t) * (1 + 2.6 * ss(SLAM - .3, SLAM, t)));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    fade = 1;
+  } else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  if (t >= SLAM) flash = .85 * Math.exp(-(t - SLAM) * 6.5);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  gl.useProgram(progP); const u = U.get(progP);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); u.uS && gl.uniform1i(u.uS, 0);
+  f2(u, 'uRes', W, H); f1(u, 'uFade', fade); f1(u, 'uFlash', flash); f1(u, 'uCA', ca); f1(u, 'uGrain', .055); f1(u, 'uFrame', frame);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return info;
+}
+
+// ============================================================ words
+const FEATS = [
+  ['9 chains. One phrase.', 'Solana · Bitcoin · Ethereum · Base · BNB Chain · HyperEVM · Robinhood Chain · Arc · Ink'],
+  ['Simulated before you sign.', 'Drainer patterns blocked. Lookalike addresses flagged.'],
+  ['Exposed-key shield.', 'Once a key has signed, funds move to a fresh one.'],
+  ['Time-locked withdrawals.', 'Big payouts wait 24h, 72h or 7 days. Cancel while they wait.'],
+  ['Encrypted on your device.', 'Argon2id + XChaCha20-Poly1305. Only ciphertext is stored.'],
+];
+document.getElementById('feats').innerHTML = FEATS.map((_, i) => `<div class="tx feat" id="f${i}"><b><span class="red"></span><span></span></b><span></span></div>`).join('');
+const $ = (id) => document.getElementById(id);
+const GLY = '#/\\<>=+*01';
+// characters resolve left to right out of scrambled glyphs, like the wallet's decoding numbers
+function decode(str, tau, speed = .022, from = 0) {
+  let s = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i], k = i + from, ti = k * speed;
+    if (ch === ' ') s += ' ';
+    else if (tau >= ti + .11) s += ch;
+    else if (tau >= ti) s += GLY[Math.floor(hash(k * 7.3 + Math.floor(tau * 30)) * GLY.length)];
+    else s += ' ';
+  }
+  return s;
+}
+const last = new Map(), lastOp = new Map();
+function put(el, text) { if (last.get(el) !== text) { el.textContent = text; last.set(el, text); } }
+function op(el, v) { const s = v.toFixed(3); if (lastOp.get(el) !== s) { el.style.opacity = s; lastOp.set(el, s); } }
+const win = (t, s, e, fi = .18, fo = .3) => ss(s, s + fi, t) * (1 - ss(e - fo, e, t));
+function cue(el, text, t, s, e, speed) { op(el, win(t, s, e)); put(el, t >= s && t < e ? decode(text, t - s, speed) : ''); }
+function parts(el, list, t, s, e, speed) {
+  op(el, win(t, s, e));
+  let k = 0; const spans = el.querySelectorAll(':scope > span, :scope > b > span');
+  list.forEach((str, i) => { put(spans[i], t >= s && t < e ? decode(str, t - s, speed, k) : ''); k += str.length; });
+}
+
+function words(t, info, poster) {
+  if (poster) t = -1;
+  op($('scrim'), t < CUT ? ss(2.6, 3.2, t) : 0);
+  cue($('n1'), 'A large enough quantum computer', t, 3.0, 7.05);
+  cue($('n2'), 'can break the keys most crypto wallets use.', t, 4.2, 7.05);
+  FEATS.forEach(([title, line], i) => {
+    const s = 7.3 + i * BAR, e = s + BAR - .12, el = $('f' + i);
+    op(el, win(t, s, e));
+    const sp = el.querySelectorAll('span');
+    put(sp[0], t >= s && t < e ? decode('// ', t - s) : '');
+    put(sp[1], t >= s && t < e ? decode(title, t - s, .022, 3) : '');
+    put(sp[2], t >= s + .3 && t < e ? decode(line, t - s - .3, .006) : '');
+  });
+  op($('rd'), t < CUT ? win(t, 7.5, CUT, .4, .001) : 0);
+  if (t > 7 && t < CUT) put($('rd'), 'r = ' + info.d.toFixed(2) + ' rs');
+  cue($('q1'), 'Quantum-proof.', t, 21.75, 26.15, .04);
+  cue($('q2'), 'Post-quantum keys: ML-DSA-65 and ML-KEM-768.', t, 22.9, 26.15, .012);
+  cue($('q3'), 'Quantum vault: one-time hash-based keys. Each signs once.', t, 23.9, 26.15, .012);
+  const k = t - SLAM, end = $('end');
+  op(end, t >= SLAM ? 1 : 0);
+  if (t >= SLAM) {
+    const lg = $('logo');
+    lg.style.opacity = ss(0, .25, k).toFixed(3);
+    lg.style.transform = `scale(${(1.25 - .25 * eo(k / .9)).toFixed(4)})`;
+    $('lspin').setAttribute('transform', `rotate(${(-k * 38).toFixed(2)})`);
+    const wm = $('wm').children, ws = ['VOID ', '//', ' wallet'];
+    let n = 0; ws.forEach((s, i) => { put(wm[i], decode(s, k - .25, .045, n)); n += s.length; });
+    $('tg').style.opacity = ss(.95, 1.4, k).toFixed(3);
+    $('sm').style.opacity = ss(1.7, 2.2, k).toFixed(3);
+  }
+}
+
+function frameAt(t, poster) {
+  const q = quality;
+  if (poster) quality = Math.max(quality, .9);      // a single still can afford full resolution
+  const info = draw(t);
+  quality = q;
+  words(t, info, poster);
+}
+
+// ============================================================ score
+// Synthesized in the page: no samples, no chimes. A low D phrygian ostinato in 3+3+2,
+// taiko-like drums, a hull-groan from comb-filtered noise, a rising tremolo string cluster,
+// a dead stop at the horizon, then beating tones and Geiger-counter clicks for the quantum
+// state, and one low hit for the logo.
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+async function score() {
+  const SR = 48000, ctx = new OfflineAudioContext(2, SR * LEN, SR), R = mulberry(1977);
+  const buf = (sec, fn) => { const b = ctx.createBuffer(2, Math.round(SR * sec), SR); for (let c = 0; c < 2; c++) fn(b.getChannelData(c), c); return b; };
+  const white = buf(2, (d) => { for (let i = 0; i < d.length; i++) d[i] = R() * 2 - 1; });
+  const brown = buf(4, (d) => { let l = 0; for (let i = 0; i < d.length; i++) { l = (l + .02 * (R() * 2 - 1)) / 1.02; d[i] = l * 3.5; } });
+  const ir = buf(3.4, (d) => { let l = 0; const n = d.length; for (let i = 0; i < n; i++) { l = l * .55 + (R() * 2 - 1) * .45; d[i] = l * Math.pow(1 - i / n, 2.4) * (i < 400 ? i / 400 : 1); } });
+  const curve = (k) => { const c = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; c[i] = Math.tanh(k * x) / Math.tanh(k); } return c; };
+
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = .006; comp.release.value = .25;
+  const hpf = ctx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 30;   // nothing below 30 Hz: it only eats headroom
+  const master = ctx.createGain(); master.gain.value = .5; master.connect(hpf); hpf.connect(comp); comp.connect(ctx.destination);
+  const mkBus = (wet) => { const dry = ctx.createGain(); dry.connect(master); const rv = ctx.createConvolver(); rv.buffer = ir; const rg = ctx.createGain(); rg.gain.value = wet; rv.connect(rg); rg.connect(dry); return { dry, rev: rv }; };
+  const A = mkBus(.55), B = mkBus(.7);
+  A.dry.gain.setValueAtTime(1, 0); A.dry.gain.setValueAtTime(1, CUT - .004); A.dry.gain.linearRampToValueAtTime(0, CUT + .004);
+  const out = (node, bus, wet = .25, pan = 0, lvl = 1) => {
+    const p = ctx.createStereoPanner(); p.pan.value = pan; node.connect(p);
+    const g = ctx.createGain(); g.gain.value = lvl; p.connect(g); g.connect(bus.dry);
+    if (wet > 0) { const s = ctx.createGain(); s.gain.value = wet; g.connect(s); s.connect(bus.rev); }
+  };
+  const noise = (t, dur, b = white) => { const s = ctx.createBufferSource(); s.buffer = b; s.loop = true; s.start(t, R() * (b.duration - .1)); s.stop(t + dur); return s; };
+  const osc = (type, f, t, dur) => { const o = ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); o.start(t); o.stop(t + dur); return o; };
+  const gainEnv = (t, pts) => { const g = ctx.createGain(); g.gain.setValueAtTime(0, 0); g.gain.setValueAtTime(0, t); for (const [dt, v, exp] of pts) exp ? g.gain.exponentialRampToValueAtTime(Math.max(v, 1e-4), t + dt) : g.gain.linearRampToValueAtTime(v, t + dt); return g; };
+  const filt = (type, f, q = 1) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+
+  function drum(t, v, bus, pan = 0) {
+    const o = osc('sine', 96, t, 1.3); o.frequency.exponentialRampToValueAtTime(43, t + .24);
+    const g = gainEnv(t, [[.004, v * .95], [1.2, .0001, 1]]); o.connect(g); out(g, bus, .3, pan * .3);
+    const n = noise(t, .3), bp = filt('bandpass', 210, 1.1), ng = gainEnv(t, [[.002, v * .7], [.16, .0001, 1]]);
+    n.connect(bp); bp.connect(ng); out(ng, bus, .35, pan * .3);
+    const sk = noise(t, .06), hp = filt('highpass', 1400, .7), sg = gainEnv(t, [[.001, v * .18], [.035, .0001, 1]]);
+    sk.connect(hp); hp.connect(sg); out(sg, bus, .2, pan * .3);
+  }
+  function subDrop(t, bus, lvl = 1, len = 3) {
+    const o = osc('sine', 64, t, len + .1); o.frequency.exponentialRampToValueAtTime(29, t + len * .7);
+    const g = gainEnv(t, [[.01, .95 * lvl], [len, .0001, 1]]); const sh = ctx.createWaveShaper(); sh.curve = curve(1.6);
+    o.connect(sh); sh.connect(g); out(g, bus, .1);
+  }
+  function lowHit(t, bus, lvl = 1, len = 3.2) {        // a bowed-brass stab: D minor, dark and wide
+    const lp = filt('lowpass', 2600, 2.2); lp.frequency.setValueAtTime(2600, t); lp.frequency.exponentialRampToValueAtTime(190, t + len * .55);
+    const sh = ctx.createWaveShaper(); sh.curve = curve(2.6);
+    const g = gainEnv(t, [[.025, .34 * lvl], [len, .0001, 1]]);
+    for (const f of [36.71, 73.42, 110, 146.83, 174.61]) for (const det of [-9, 9]) { const o = osc('sawtooth', f, t, len + .1); o.detune.value = det; o.connect(lp); }
+    lp.connect(sh); sh.connect(g); out(g, bus, .55);
+    const n = noise(t, .6), bp = filt('bandpass', 900, .6), ng = gainEnv(t, [[.002, .5 * lvl], [.5, .0001, 1]]);
+    n.connect(bp); bp.connect(ng); out(ng, bus, .6);
+  }
+  function swell(t0, t1, bus, lvl = .4) {             // a breath drawn in before a hit
+    const n = noise(t0, t1 - t0 + .02), lp = filt('lowpass', 250, 1.5);
+    lp.frequency.setValueAtTime(250, t0); lp.frequency.exponentialRampToValueAtTime(9000, t1);
+    const g = gainEnv(t0, [[.01, .001], [t1 - t0 - .015, lvl, 1], [t1 - t0, 0]]);
+    n.connect(lp); lp.connect(g); out(g, bus, .3);
+    const o = osc('sawtooth', 32, t0, t1 - t0 + .02); o.frequency.exponentialRampToValueAtTime(96, t1);
+    const ol = filt('lowpass', 300), og = gainEnv(t0, [[.01, .001], [t1 - t0 - .015, lvl * .5, 1], [t1 - t0, 0]]);
+    o.connect(ol); ol.connect(og); out(og, bus, .2);
+  }
+  function groan(t, dur, bus, f0 = 150, f1 = 55, lvl = .5) {   // the hull of the ship, under load
+    const n = noise(t, dur, brown), bp = filt('bandpass', f0, 7);
+    bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const dl = ctx.createDelay(.2); dl.delayTime.setValueAtTime(1 / 57, t); dl.delayTime.linearRampToValueAtTime(1 / 49, t + dur);
+    const fb = ctx.createGain(); fb.gain.value = .86; dl.connect(fb); fb.connect(dl);
+    const g = gainEnv(t, [[dur * .35, lvl], [dur, 0]]);
+    n.connect(bp); bp.connect(dl); dl.connect(g); bp.connect(g); out(g, bus, .45, -.2);
+  }
+  function bass(t, f, dur, v, bus) {
+    const lp = filt('lowpass', 1500, 6); lp.frequency.setValueAtTime(1500, t); lp.frequency.exponentialRampToValueAtTime(150, t + .17);
+    const sh = ctx.createWaveShaper(); sh.curve = curve(3);
+    const g = gainEnv(t, [[.006, v], [.1, v * .5], [dur, v * .35], [dur + .07, 0]]);
+    for (const det of [-7, 7]) { const o = osc('sawtooth', f, t, dur + .1); o.detune.value = det; o.connect(lp); }
+    const sq = osc('square', f / 2, t, dur + .1), sg = ctx.createGain(); sg.gain.value = .45; sq.connect(sg); sg.connect(lp);
+    lp.connect(sh); sh.connect(g); out(g, bus, .12);
+  }
+  function strings(t0, t1, bus) {                       // tremolo cluster that climbs into the horizon
+    const lp = filt('lowpass', 320, .9); lp.frequency.setValueAtTime(320, t0); lp.frequency.exponentialRampToValueAtTime(4800, t1);
+    const trem = ctx.createGain(); trem.gain.value = .55;
+    const lfo = osc('sine', 1 / S16, t0, t1 - t0 + .1), lg = ctx.createGain(); lg.gain.value = .45; lfo.connect(lg); lg.connect(trem.gain);
+    const g = gainEnv(t0, [[2.6, .1], [t1 - t0 - .01, .5], [t1 - t0, 0]]);
+    [[146.83, -.5], [220, .5], [311.13, -.25], [73.42, 0]].forEach(([f, pan]) => {
+      const p = ctx.createStereoPanner(); p.pan.value = pan; p.connect(lp);
+      for (const det of [-12, 0, 12]) { const o = osc('sawtooth', f, t0, t1 - t0 + .1); o.detune.value = det; o.frequency.exponentialRampToValueAtTime(f * Math.pow(2, 6 / 12), t1); o.connect(p); }
+    });
+    lp.connect(trem); trem.connect(g); out(g, bus, .4, 0, .55);
+  }
+  function tick(t, v, bus, pan) {                       // a clock in the hull
+    const n = noise(t, .01), hp = filt('highpass', 2600, .8), bp = filt('bandpass', 5200, 2.5), g = gainEnv(t, [[.0008, v], [.012, .0001, 1]]);
+    n.connect(hp); hp.connect(bp); bp.connect(g); out(g, bus, .15, pan);
+  }
+  function riser(t0, t1, bus) {
+    const n = noise(t0, t1 - t0), bp = filt('bandpass', 300, 3.5); bp.frequency.setValueAtTime(300, t0); bp.frequency.exponentialRampToValueAtTime(7500, t1);
+    const g = gainEnv(t0, [[.02, .002], [t1 - t0 - .01, .34, 1], [t1 - t0, 0]]); n.connect(bp); bp.connect(g); out(g, bus, .35);
+  }
+  function drone(t0, t1, bus, keys) {
+    const lp = filt('lowpass', 220, 1), sh = ctx.createWaveShaper(); sh.curve = curve(1.8);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, 0); g.gain.setValueAtTime(0, t0); for (const [t, v] of keys) g.gain.linearRampToValueAtTime(v, t);
+    for (const [f, l, ty] of [[36.71, .45, 'sine'], [73.42, .7, 'sine'], [73.42, .35, 'sawtooth'], [110, .12, 'sawtooth']]) { const o = osc(ty, f, t0, t1 - t0); const og = ctx.createGain(); og.gain.value = l; o.connect(og); og.connect(lp); }
+    lp.connect(sh); sh.connect(g); out(g, bus, .2);
+  }
+
+  // ---- part one: the ring, and the dive (bus A, cut dead at the horizon)
+  drone(0, CUT + .05, A, [[2.2, .2], [7.2, .2], [19.2, .32], [CUT, .4]]);
+  groan(.15, 2.6, A, 170, 60, .55);
+  swell(1.35, BAR, A, .38);
+  subDrop(BAR, A, 1, 3); lowHit(BAR, A, 1, 3.4);
+  groan(5.4, 2.2, A, 140, 50, .4);
+  swell(6.5, 3 * BAR, A, .32);
+  subDrop(3 * BAR, A, .8, 2.4);
+  groan(13.6, 2.4, A, 160, 52, .36); groan(17.4, 3, A, 190, 48, .42);
+  for (const h of HITS) drum(h.t, h.v * (h.big ? 1.15 : .62 + .5 * clamp((h.t - BAR) / (CUT - BAR))), A, (R() - .5));
+  const ROOT = [0, 73.42, 73.42, 73.42, 77.78, 73.42, 58.27, 65.41, 73.42];   // D D D Eb D Bb C D
+  for (let b = 1; b <= 7; b++) {
+    const f = ROOT[b], v = .17 + .15 * (b - 1) / 6;
+    [[0, 2], [3, 2], [6, 2], [8, 2], [11, 2], [14, 2]].forEach(([s, d], i) => bass(b * BAR + s * S16, i === 5 && b % 2 === 0 ? 77.78 : f, d * S16, i === 0 ? v * 1.2 : v, A));
+  }
+  for (let s = 0; s < 8; s++) bass(8 * BAR + s * S16, 73.42, S16 * .9, .34, A);
+  strings(3 * BAR, CUT, A);
+  for (let t = 3 * BAR, i = 0; t < CUT - .02; t += S16, i++) tick(t, (.05 + .16 * (t - 3 * BAR) / (CUT - 3 * BAR)) * (i % 4 === 0 ? 1.5 : 1), A, i % 2 ? .4 : -.4);
+  riser(16.8, CUT, A);
+
+  // ---- the stop: a faint ringing in the ears, then the quantum state (bus B)
+  { const o = osc('sine', 6150, CUT, 2.2), g = gainEnv(CUT, [[.03, .004], [2.1, .0001, 1]]); o.connect(g); out(g, B, 0); }
+  { // two tones a hair apart: you hear them interfere
+    const lp = filt('lowpass', 900, .7), g = gainEnv(QIN, [[1.5, .07], [SLAM - .12 - QIN, .085], [SLAM - .08 - QIN, 0]]);
+    for (const [f, pan, at] of [[110, -.6, QIN], [110.72, .6, QIN], [164.81, -.35, 22.8], [165.43, .35, 22.8]]) {
+      const o = osc('triangle', f, at, SLAM - at), p = ctx.createStereoPanner(); p.pan.value = pan;
+      const og = gainEnv(at, [[1.2, at > QIN ? .7 : 1], [SLAM - .1 - at, at > QIN ? .7 : 1]]); o.connect(og); og.connect(p); p.connect(lp);
+    }
+    lp.connect(g); out(g, B, .6);
+  }
+  drone(QIN, 30, B, [[QIN + 2, .09], [SLAM - .1, .13], [SLAM - .08, 0], [SLAM + .02, .3], [29.95, 0]]);
+  for (let t = QIN + .25; t < SLAM - .15;) {                      // Geiger counter: single detections
+    const k = (t - QIN) / (SLAM - QIN), rate = 2.2 + 17 * k * k;
+    t += -Math.log(1 - R()) / rate;
+    if (t >= SLAM - .15) break;
+    const n = noise(t, .004), hp = filt('highpass', 1700, .7), g = gainEnv(t, [[.0004, .22 + .45 * R()], [.003, .0001, 1]]);
+    n.connect(hp); hp.connect(g); out(g, B, .25, R() * 1.6 - .8);
+  }
+  swell(25.0, SLAM - .1, B, .42);
+
+  // ---- the logo
+  drum(SLAM, 1.3, B, 0); subDrop(SLAM, B, 1.1, 3.4); lowHit(SLAM, B, 1.15, 3.6);
+
+  const rendered = await ctx.startRendering();
+  let peak = 0; for (let c = 0; c < 2; c++) { const d = rendered.getChannelData(c); for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i])); }
+  // normalise, then a soft clip: about 4 dB louder, peaks rounded rather than cut
+  const k = 1 / (peak || 1), sat = 1.4, top = .9 / Math.tanh(sat);
+  for (let c = 0; c < 2; c++) { const d = rendered.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = Math.tanh(sat * d[i] * k) * top; }
+  return rendered;
+}
+function wav(b) {
+  const n = b.length, ch = b.numberOfChannels, dv = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); dv.setUint32(4, 36 + n * ch * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, ch, true);
+  dv.setUint32(24, b.sampleRate, true); dv.setUint32(28, b.sampleRate * ch * 2, true); dv.setUint16(32, ch * 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, n * ch * 2, true);
+  const data = [...Array(ch)].map((_, c) => b.getChannelData(c));
+  let o = 44; for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { dv.setInt16(o, Math.max(-1, Math.min(1, data[c][i])) * 32767, true); o += 2; }
+  return new Uint8Array(dv.buffer);
+}
+
+// ============================================================ playback
+const playB = $('play'), sndB = $('snd'), fsB = $('fs'), prog = $('prog');
+let audio = null, actx = null, src = null, vol = null, muted = false;
+let playing = false, started = false, t0 = 0, pausedAt = 0, useAudio = false, lastNow = 0, slow = 0, nf = 0;
+const scoreReady = score().then((b) => { audio = b; }).catch((e) => console.warn('score', e));
+const now = () => useAudio ? actx.currentTime - t0 : performance.now() / 1000 - t0;
+
+function begin(from) {
+  useAudio = !!(audio && actx);
+  if (useAudio) {
+    src = actx.createBufferSource(); src.buffer = audio; src.connect(vol); src.start(0, from);
+    t0 = actx.currentTime - from;
+  } else t0 = performance.now() / 1000 - from;
+  playing = true; started = true; playB.hidden = true;
+  requestAnimationFrame(loop);
+}
+function halt() { pausedAt = Math.min(LEN, now()); playing = false; try { src && src.stop(); } catch (e) {} src = null; }
+function loop(ms) {
+  if (!playing) return;
+  const t = now();
+  if (t >= LEN) { halt(); frameAt(LEN - .001); prog.style.width = '100%'; playB.textContent = 'Watch again'; playB.hidden = false; pausedAt = 0; return; }
+  frameAt(Math.max(0, t));
+  prog.style.width = (100 * t / LEN).toFixed(2) + '%';
+  // keep the frame rate up: trade resolution for speed on slower graphics
+  if (lastNow) { slow = slow * .9 + (ms - lastNow) * .1; if (++nf % 15 === 0) { if (slow > 26 && quality > .32) quality *= .88; else if (slow < 17.5 && quality < 1) quality = Math.min(1, quality * 1.06); } }
+  lastNow = ms;
+  requestAnimationFrame(loop);
+}
+async function toggle() {
+  if (playing) { halt(); playB.textContent = 'Resume'; playB.hidden = false; return; }
+  if (!actx) {
+    try { actx = new (window.AudioContext || window.webkitAudioContext)(); vol = actx.createGain(); vol.gain.value = muted ? 0 : 1; vol.connect(actx.destination); } catch (e) { actx = null; }
+  }
+  try { if (actx && actx.state !== 'running') await actx.resume(); } catch (e) {}
+  begin(pausedAt || 0);
+}
+if (!RENDER) {
+  scoreReady.then(() => { playB.disabled = false; playB.textContent = audio ? 'Play the ad · sound on' : 'Play the ad'; });
+  $('stage').addEventListener('click', (e) => { if (e.target.closest('#ctl')) return; toggle(); });
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); toggle(); } });
+  sndB.addEventListener('click', () => { muted = !muted; sndB.textContent = muted ? 'Sound off' : 'Sound on'; if (vol) vol.gain.value = muted ? 0 : 1; });
+  fsB.addEventListener('click', async () => { try { document.fullscreenElement ? await document.exitFullscreen() : await $('stage').requestFullscreen(); } catch (e) {} });
+  addEventListener('resize', () => { if (!playing) frameAt(started ? pausedAt : 5.6, !started); });
+  document.fonts.ready.then(() => frameAt(5.6, true));
+}
+// for the video export (render.mjs): draw any moment exactly, and hand over the score
+window.__seek = (t) => { frameAt(t); if (glOk) gl.finish(); return true; };
+window.__wav = async () => {
+  await scoreReady; const bytes = wav(audio); let s = '';
+  for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  return btoa(s);
+};
+Promise.all([document.fonts.ready, scoreReady]).then(() => { window.__ready = glOk ? true : 'no-webgl'; });
+}
+</script>
+</body>
+</html>
