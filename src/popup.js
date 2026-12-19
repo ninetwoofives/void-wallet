@@ -20,7 +20,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.11.2';
+const VERSION = '0.11.3';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -1559,20 +1559,27 @@ async function solPreview(txs) {
   const watch = new Map([[W.sol, { kind: 'sol' }]]);
   for (const t of toks) watch.set(t.account, { kind: 'tok', mint: t.mint, decimals: t.decimals });
   for (const [m, k] of Object.entries(KNOWN_SPL[n])) { const a = S.ataOf(W.sol, m); if (!watch.has(a)) watch.set(a, { kind: 'tok', mint: m, decimals: k.decimals }); }
-  // every account the wallet owns is watched, 40 per simulation
-  const addrs = [...watch.keys()], chunks = [];
-  for (let i = 0; i < addrs.length; i += 40) chunks.push(addrs.slice(i, i + 40));
-  const pre = (await Promise.all(chunks.map((c) => r.multi(c)))).flat();
+  // A node only reports back accounts the transaction itself touches (no more than it has), and an account
+  // a transaction doesn't touch can't change. So each simulation watches the wallet's accounts that it touches,
+  // lookup-table accounts included.
+  const addrs = [...watch.keys()];
+  const preList = await r.multi(addrs), pre = new Map(addrs.map((a, i) => [a, preList[i]]));
+  const parsed = txs.map((tx) => S.parseTx(tx));
+  const tableAddrs = [...new Set(parsed.flatMap((t) => t.lookups.map((l) => l.table)))];
+  const tableList = tableAddrs.length ? await r.multi(tableAddrs) : [], tables = new Map(tableAddrs.map((a, i) => [a, tableList[i]?.data]));
   const delta = new Map(), errs = [], takeover = new Set(); let units = 0;
   // who controls an account: the wallet's program owner; a token account's owner, delegate and close authority
   const same = (x, y, a, b) => x && y && x.length >= b && y.length >= b ? x.slice(a, b).every((v, i) => v === y[a + i]) : true;
-  for (const tx of txs) {
-    for (const [ci, chunk] of chunks.entries()) {
-      const sim = await r.simulateWith(tx, chunk);
-      if (sim.err) { errs.push(simError(sim)); break; }
-      if (ci === 0) units += sim.unitsConsumed || 0;
-      chunk.forEach((a, j) => {
-        const i = ci * 40 + j, w = watch.get(a), b = pre[i], c = sim.after[j];
+  for (const [ti, tx] of txs.entries()) {
+    const touched = S.txAccounts(parsed[ti], tables);
+    if (!touched) { errs.push("couldn't read the transaction's lookup table"); continue; }
+    const mine = [...new Set(touched)].filter((a) => watch.has(a));
+    {
+      const sim = await r.simulateWith(tx, mine);
+      if (sim.err) { errs.push(simError(sim)); continue; }
+      units += sim.unitsConsumed || 0;
+      mine.forEach((a, j) => {
+        const w = watch.get(a), b = pre.get(a), c = sim.after[j];
         if (b && c && b.owner !== c.owner) takeover.add(w.kind === 'sol' ? 'your wallet account' : 'a token account');
         if (w.kind === 'tok' && b && c && !(same(b.data, c.data, 32, 64) && same(b.data, c.data, 72, 108) && same(b.data, c.data, 129, 165))) takeover.add('control of a token account');
         const d = w.kind === 'sol' ? (c?.lamports ?? 0n) - (b?.lamports ?? 0n) : S.tokenAmountOf(c?.data) - S.tokenAmountOf(b?.data);

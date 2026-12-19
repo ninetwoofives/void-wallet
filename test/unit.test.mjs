@@ -90,6 +90,28 @@ test('units', () => {
   assert.equal(C.formatUnits(1500000000n, 9), '1.5'); assert.equal(C.formatUnits(10n ** 18n, 18), '1'); assert.equal(C.formatUnits(1n, 18), '0');
 });
 
+test('free nodes: account reads go out 10 at a time', async () => {
+  const S = await import('../src/sol.js');
+  const sizes = [];
+  const fetchFn = async (_u, o) => { const { params } = JSON.parse(o.body); sizes.push(params[0].length); if (params[0].length > 10) return { ok: false, status: 403, json: async () => ({}) }; return { ok: true, json: async () => ({ result: { value: params[0].map(() => null) } }) }; };
+  const addrs = Array.from({ length: 23 }, (_, i) => S.solAddress(new Uint8Array(32).fill(i + 1)));
+  const out = await S.solRpc('https://x', fetchFn).multi(addrs);
+  assert.equal(out.length, 23);
+  assert.deepEqual(sizes, [10, 10, 3]);
+});
+
+test('a transaction\'s accounts include the ones its lookup tables pull in', async () => {
+  const S = await import('../src/sol.js');
+  const { base58 } = await import('@scure/base');
+  const a = (n) => S.solAddress(new Uint8Array(32).fill(n));
+  const table = a(50), inTable = [a(60), a(61), a(62)];
+  const data = new Uint8Array(56 + 32 * 3); inTable.forEach((x, i) => data.set(base58.decode(x), 56 + 32 * i));
+  const t = { keys: [a(1), a(2)], lookups: [{ table, writable: 1, readonly: 1, wIdx: [2], rIdx: [0] }] };
+  assert.deepEqual(S.txAccounts(t, new Map([[table, data]])), [a(1), a(2), a(62), a(60)]);
+  assert.equal(S.txAccounts(t, new Map()), null); // table unreadable: nobody can say what it loads
+  assert.equal(S.txAccounts({ ...t, lookups: [{ table, writable: 1, readonly: 0, wIdx: [9], rIdx: [] }] }, new Map([[table, data]])), null);
+});
+
 test('finds tokens a wallet received from its recent transactions', async () => {
   const S = await import('../src/sol.js');
   const owner = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', nvda = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
