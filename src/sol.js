@@ -206,6 +206,9 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
         return out;
       } catch (e) {
         if (!mints.length) throw e;
+        return Object.assign(await byAccount(), { partial: true }); // a free node: only the tokens we knew to ask for
+      }
+      async function byAccount() {
         const want = [...new Map(mints.map((m) => [m.mint, m])).values()].flatMap((m) => [PROGRAM.token, PROGRAM.token2022].map((program) => ({ ...m, program, account: ataOf(owner, m.mint, program) })));
         const got = (await Promise.all(Array.from({ length: Math.ceil(want.length / 100) }, (_, i) => want.slice(i * 100, i * 100 + 100))
           .map((part) => call('getMultipleAccounts', [part.map((w) => w.account), { encoding: 'base64', commitment: 'confirmed' }]).then((r) => r.value)))).flat();
@@ -218,6 +221,21 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
           return [{ mint: w.mint, program: w.program, decimals: w.decimals, balance, account: w.account, frozen: d[108] === 2 }];
         });
       }
+    },
+    // Tokens that reached `owner` in its recent transactions (newer than `until`): every swap it signed, and the first
+    // time any token arrived (making its token account names the owner). How a free node finds tokens it won't list.
+    recentMints: async (owner, until = null, limit = 25) => {
+      const sigs = (await call('getSignaturesForAddress', [owner, { limit, commitment: 'confirmed', ...(until ? { until } : {}) }])).filter((s) => !s.err);
+      const seen = new Map();
+      const one = async (sig) => {
+        let t;
+        for (const v of [1, 0]) { // newest transaction format first; older nodes only know version 0
+          try { t = await call('getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: v }]); break; } catch { /* try the older format */ }
+        }
+        for (const b of t?.meta?.postTokenBalances || []) if (b.owner === owner && !seen.has(b.mint)) seen.set(b.mint, { mint: b.mint, decimals: b.uiTokenAmount?.decimals });
+      };
+      for (let i = 0; i < sigs.length; i += 5) await Promise.all(sigs.slice(i, i + 5).map((s) => one(s.signature)));
+      return { mints: [...seen.values()].filter((m) => m.decimals >= 0), newest: sigs[0]?.signature || until };
     },
   };
 }

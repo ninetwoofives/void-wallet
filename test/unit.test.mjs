@@ -90,6 +90,25 @@ test('units', () => {
   assert.equal(C.formatUnits(1500000000n, 9), '1.5'); assert.equal(C.formatUnits(10n ** 18n, 18), '1'); assert.equal(C.formatUnits(1n, 18), '0');
 });
 
+test('finds tokens a wallet received from its recent transactions', async () => {
+  const S = await import('../src/sol.js');
+  const owner = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', nvda = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+  const calls = [];
+  const fetchFn = async (_u, o) => {
+    const { method, params } = JSON.parse(o.body); calls.push([method, params[1]]);
+    if (method === 'getSignaturesForAddress') return { ok: true, json: async () => ({ result: [{ signature: 's2', err: null }, { signature: 'bad', err: { x: 1 } }, { signature: 's1', err: null }] }) };
+    if (params[1].maxSupportedTransactionVersion === 1 && params[0] === 's1') return { ok: true, json: async () => ({ error: { message: 'unsupported version' } }) };
+    const post = params[0] === 's2'
+      ? [{ owner, mint: nvda, uiTokenAmount: { decimals: 8 } }, { owner: 'someoneElse', mint: 'Other', uiTokenAmount: { decimals: 6 } }]
+      : [{ owner, mint: nvda, uiTokenAmount: { decimals: 8 } }];
+    return { ok: true, json: async () => ({ result: { meta: { postTokenBalances: post } } }) };
+  };
+  const r = await S.solRpc('https://x', fetchFn).recentMints(owner);
+  assert.deepEqual(r, { mints: [{ mint: nvda, decimals: 8 }], newest: 's2' });
+  assert.ok(!calls.some(([m, o]) => m === 'getTransaction' && o === undefined));
+  assert.equal(calls.filter(([m]) => m === 'getTransaction').length, 3); // s2 once, s1 twice (falls back to version 0), the failed one never
+});
+
 test('token list falls back to direct reads when the node refuses to list token accounts', async () => {
   const S = await import('../src/sol.js');
   const { base58, base64 } = await import('@scure/base');

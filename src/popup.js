@@ -19,7 +19,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.11.0';
+const VERSION = '0.11.1';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -137,9 +137,15 @@ function morphHole(h, mode, wave = false) {
 function holeMode() { const h = $('#hole'); return h ? h.className.replace(/.*m-(\w+).*/, '$1') : 'idle'; }
 
 let toastT = null;
+// a short message over the top of the wallet: above everything, wrapped to fit, and pinned to the wallet's
+// frame (which sits in the middle of the page in the full-tab window). A new one replays the animation.
 function toast(msg) {
-  let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
-  t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1400);
+  let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.append(t); }
+  const r = $('#app').getBoundingClientRect();
+  t.style.left = r.left + r.width / 2 + 'px'; t.style.top = Math.max(0, r.top) + 44 + 'px'; t.style.maxWidth = Math.min(r.width, innerWidth) - 32 + 'px';
+  t.textContent = msg;
+  t.classList.remove('on'); void t.offsetWidth; t.classList.add('on'); // restart the reveal
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), Math.min(4000, 1400 + msg.length * 45));
 }
 
 // ---------- shell ----------
@@ -186,6 +192,7 @@ const NAV_ICON = {
   qvault: '<rect x="2.5" y="3" width="15" height="14" rx="1.5"/><g class="ni-dial"><circle cx="10" cy="10" r="3.6"/><path d="M10 6.4v2M10 11.6v2M6.4 10h2M11.6 10h2"/></g>',
   market: '<g class="ni-c1"><path d="M6 3v14"/><rect x="4" y="6" width="4" height="7"/></g><g class="ni-c2"><path d="M14 2.5v12"/><rect x="12" y="4.5" width="4" height="6"/></g>',
   log: '<path class="ni-l1" d="M3 5h14"/><path class="ni-l2" d="M3 10h14"/><path class="ni-l3" d="M3 15h9"/>',
+  swap: '<path class="ni-s1" d="M3 7h12l-3-3"/><path class="ni-s2" d="M17 13H5l3 3"/>',
   more: '<circle cx="4" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="16" cy="10" r="1.4"/>',
   nfts: '<rect x="3" y="3" width="14" height="14" rx="1.5"/><path d="M3 14l4.5-4.5 3.5 3.5 2-2 4 4"/><circle cx="13" cy="7" r="1.4"/>',
   burn: '<path class="ni-flame" d="M10 2.5c1 3.5 5 5 5 9.2A5 5 0 0 1 5 11.7c0-2.4 1.5-3.4 2.3-5 .5 1.6 1.4 2.4 2.2 2.6C9.3 6.8 9.3 4.6 10 2.5z"/>',
@@ -193,7 +200,7 @@ const NAV_ICON = {
 };
 const ni = (k) => `<svg class="ni ni-${k}" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">${NAV_ICON[k]}</svg>`;
 const NAV_MAIN = [['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['log', 'LOG']];
-const NAV_MORE = [['nfts', 'NFTS', 'collectibles you hold'], ['burn', 'BURN', 'destroy coins, tokens & nfts'], ['settings', 'SETTINGS', 'network, nodes, limits, look']];
+const NAV_MORE = [['swap', 'SWAP', 'trade one coin for another'], ['nfts', 'NFTS', 'collectibles you hold'], ['burn', 'BURN', 'destroy coins, tokens & nfts'], ['settings', 'SETTINGS', 'network, nodes, limits, look']];
 let navWas = null; // the tab lit last time, so the light can slide from there
 const nav = (on) => {
   const inMore = NAV_MORE.some(([k]) => k === on), idx = inMore ? 4 : NAV_MAIN.findIndex(([k]) => k === on), from = navWas ?? idx;
@@ -1030,6 +1037,11 @@ async function prices() {
     const j = await fetch(JUP_PRICE + missing.join(',')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
     for (const m of missing) { const v = j?.[m]?.usdPrice; if (typeof v === 'number' && v > 0) px[spl[m].cg] = v; }
   }
+  const extra = [...new Set([...(M().mints || []).map((x) => x.mint), ...(B.assets || []).filter((a) => a.cg?.startsWith('mint:')).map((a) => a.mint)])].slice(0, 50);
+  if (extra.length) {
+    const j = await fetch(JUP_PRICE + extra.join(',')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    for (const m of extra) { const v = j?.[m]?.usdPrice; if (typeof v === 'number' && v > 0) px['mint:' + m] = v; }
+  }
   const cl = Object.keys(CL.FEEDS).filter((id) => px[id] == null); // stale on Pyth: ask Chainlink on Ethereum
   if (cl.length) Object.assign(px, await CL.prices(R.eth(), cl).catch(() => ({})));
   // still nothing for a 0x chain's own coin (HYPE today): its market price, from a 1-coin → USDC quote on that chain's pools
@@ -1047,7 +1059,37 @@ async function prices() {
 }
 const JUP_PRICE = 'https://lite-api.jup.ag/price/v3?ids=';
 // the tokens to read directly when a node won't list token accounts: the known ones and any this wallet has shown
-const splMints = () => [...Object.entries(KNOWN_SPL[net()]).map(([mint, k]) => ({ mint, decimals: k.decimals })), ...(B.assets || []).filter((a) => a.kind === 'spl').map((a) => ({ mint: a.mint, decimals: a.decimals }))];
+const splMints = () => [...Object.entries(KNOWN_SPL[net()]).map(([mint, k]) => ({ mint, decimals: k.decimals })), ...(M().mints || []), ...(B.assets || []).filter((a) => a.kind === 'spl').map((a) => ({ mint: a.mint, decimals: a.decimals }))];
+// Finds tokens the free node won't list, from this wallet's recent transactions (only ones newer than the last look),
+// names them through Jupiter, and refreshes if any are new.
+let finding = false;
+async function discoverMints() {
+  if (finding || !W) return; finding = true;
+  const n = net(), owner = W.sol;
+  try {
+    const r = await R.sol().recentMints(owner, M().mintsScan || null);
+    if (net() !== n || !W || W.sol !== owner) return;
+    const had = new Set([...(M().mints || []).map((x) => x.mint), ...Object.keys(KNOWN_SPL[n])]);
+    const fresh = r.mints.filter((x) => !had.has(x.mint));
+    const info = n === 'main' && fresh.length ? await SW.jupTokens().byMints(fresh.map((x) => x.mint)).catch(() => []) : [];
+    rememberMints(fresh.map((x) => { const j = info.find((y) => y.mint === x.mint); return { ...x, sym: j?.sym, verified: j?.verified }; }));
+    M().mintsScan = r.newest; await saveMeta();
+    if (fresh.length) { B.at = null; refresh(true); }
+  } catch { /* try again on the next refresh */ } finally { finding = false; }
+}
+// tokens this wallet bought, swapped into or held (NVDAx, a memecoin…): free nodes can't list token accounts, so
+// these are looked up directly from now on, shown by name, and priced through Jupiter
+function rememberMints(list) {
+  const m = (M().mints ||= []); let changed = false;
+  for (const x of list) {
+    if (!x?.mint || KNOWN_SPL[net()][x.mint] || !(x.decimals >= 0)) continue;
+    const o = m.find((y) => y.mint === x.mint);
+    if (!o) { m.push({ mint: x.mint, decimals: x.decimals, sym: (x.sym || '').slice(0, 16), verified: !!x.verified }); changed = true; }
+    else if (x.sym && !o.sym) { o.sym = x.sym.slice(0, 16); changed = true; }
+  }
+  if (m.length > 200) { m.splice(0, m.length - 200); changed = true; }
+  if (changed) saveMeta();
+}
 
 async function refresh(force) {
   if (!W || (B.loading && !force)) return;
@@ -1072,9 +1114,11 @@ async function refresh(force) {
   const old = (id) => assetById(id)?.balance ?? null;
   const btcScan = val('btc') ?? B.btc;
   const splAssets = (val('spl') || []).filter((t) => t.account === S.ataOf(W.sol, t.mint, t.program) && (t.balance > 0n || KNOWN_SPL[n][t.mint]) && !(t.decimals === 0 && t.balance === 1n && !KNOWN_SPL[n][t.mint])).map((t) => { // NFTs live on their own tab
-    const k = KNOWN_SPL[n][t.mint];
-    return { id: 'spl:' + t.mint, chain: 'sol', kind: 'spl', sym: k?.sym || t.mint.slice(0, 4) + '…', unknown: !k, cg: k?.cg, decimals: t.decimals, balance: t.balance, mint: t.mint, program: t.program };
+    const k = KNOWN_SPL[n][t.mint], r = (M().mints || []).find((x) => x.mint === t.mint);
+    return { id: 'spl:' + t.mint, chain: 'sol', kind: 'spl', sym: k?.sym || r?.sym || t.mint.slice(0, 4) + '…', unknown: !k && !r?.verified, cg: k?.cg || 'mint:' + t.mint, decimals: t.decimals, balance: t.balance, mint: t.mint, program: t.program };
   });
+  rememberMints(splAssets.filter((a) => a.balance > 0n)); // seen once through a full node: found again through a free one
+  if (val('spl')?.partial) discoverMints(); // a free node: look through recent transactions for tokens we don't know yet
   const ercAssets = EVM.flatMap((c) => val(c + ':erc') || []).filter((t) => t.balance != null && (t.balance > 0n || t.custom)).map((t) => ({ id: tokId(t), chain: t.chain, kind: 'erc20', sym: t.sym, decimals: t.decimals, balance: t.balance, contract: E.checksum(t.addr), cg: t.cg }));
   // ETH always shows; Base, BNB and HYPE show once they hold something
   const evmNatives = EVM.map((c) => ({ id: c, chain: c, kind: 'native', ...NATIVE[c], balance: val(c) ?? old(c) })).filter((a) => a.chain === 'eth' || a.balance > 0n);
@@ -1847,7 +1891,7 @@ Object.assign(SCREENS, {
         <button type="button" class="lnk xs" data-go="xchain" style="margin-top:12px;text-align:left">[ why no swaps between chains? ]</button>
         <div class="grow"></div>
         <button type="button" class="btn" data-go="net">[ NETWORK SETTINGS ]</button>
-      </div>${nav('market')}`);
+      </div>${nav('swap')}`);
     }
     const st = { chain: 'sol', from: 'sol', to: null, amt: '', ...(a && typeof a === 'object' ? a : {}) };
     if (!swapChains().includes(st.chain)) st.chain = 'sol';
@@ -1859,7 +1903,7 @@ Object.assign(SCREENS, {
     const opt = (sel) => list.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(x.sym)}${x.unknown ? ' · unknown' : ''}${x.balance > 0n ? ' · ' + fmtA(x, x.balance) : ''}</option>`).join('');
     render(`<form class="scr" data-form="swap" autocomplete="off">
       <div class="top"><span class="mini">SWAP</span><button type="button" class="lnk xs" data-go="market">[ market ]</button><button type="button" class="lnk xs" data-go="swapcfg">[ slippage ${settings.slip / 100}% ]</button></div>
-      ${chainBar('swap', swapChains().map((k) => [k, k === 'sol' ? 'SOLANA' : N()[k].name.replace(/ (sepolia|testnet)$/, '').toUpperCase(), '']), st.chain)}
+      ${chainBar('swap', swapChains().map((k) => [k, k === 'sol' ? 'SOLANA' : N()[k].name.replace(/ (sepolia|testnet|chain)$/, '').toUpperCase(), '']), st.chain)}
       <button type="button" class="lnk xs" data-go="xchain" style="align-self:flex-end;margin-top:4px">[ why not between chains? ]</button>
       <label class="f" for="sf" style="display:flex;justify-content:space-between"><span>FROM</span><button type="button" class="lnk" data-act="max">bal ${fmtA(from, from.balance)} [ max ]</button></label>
       <select class="in" id="sf">${opt(st.from)}</select>
@@ -1872,7 +1916,7 @@ Object.assign(SCREENS, {
       <div class="grow"></div>
       <p class="xs mut" style="margin:0 0 8px">${st.chain === 'sol' ? 'jupiter' : 'kyberswap'} · ${limitTxt()}</p>
       <button class="btn">[ GET QUOTE ]</button>
-    </form>${nav('market')}`, {
+    </form>${nav('swap')}`, {
       chain(b) { go('swap', { chain: b.dataset.c }); },
       quick(b) { $('#amt').value = fmtA(from, quickUnits(from, +b.dataset.v), from.decimals); showUsd(); },
       max() {
@@ -1986,6 +2030,7 @@ Object.assign(SCREENS, {
         setHole('swallow'); setErr('');
         try {
           const id = await doSwap(p);
+          if (p.chain === 'sol' && p.to.mint && p.to.mint !== SW.WSOL) rememberMints([{ mint: p.to.mint, decimals: p.to.decimals, sym: p.to.sym, verified: !p.to.unknown }]);
           addLog({ kind: 'swap', chain: p.chain, amount: `${fmtA(p.from, p.amount)} ${p.from.sym} →`, sym: p.to.sym, id });
           B.at = null; go('sent', { chain: p.chain, id });
         } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }
@@ -2716,7 +2761,7 @@ const BAR_WAS = {};
 function chainBar(id, items, on, goTo) {
   const i = Math.max(0, items.findIndex(([k]) => k === on)), from = BAR_WAS[id] ?? i;
   BAR_WAS[id] = i;
-  return `<div class="cbar ${items.length > 4 ? 'scroll' : ''}" role="tablist" style="--n:${items.length};--i:${i};--from:${from}">${items.length > 4 ? '' : '<span class="cbar-lit" aria-hidden="true"></span>'}${items.map(([k, name, sub], j) => `<button type="button" role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" ${goTo ? `data-go="${goTo}" data-arg="${k}"` : `data-act="chain" data-c="${k}"`} style="--d:${j}">${ci(k)}<b>${name}</b>${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
+  return `<div class="cbar ${items.length > 4 ? 'wrap' : ''}" role="tablist" style="--n:${items.length};--i:${i};--from:${from}">${items.length > 4 ? '' : '<span class="cbar-lit" aria-hidden="true"></span>'}${items.map(([k, name, sub], j) => `<button type="button" role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" ${goTo ? `data-go="${goTo}" data-arg="${k}"` : `data-act="chain" data-c="${k}"`} style="--d:${j}">${ci(k)}<b>${name}</b>${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
 }
 const EVM_NAMES = () => EVM.map((c) => N()[c].name.replace(/ (sepolia|testnet)$/, ''));
 const groupOf = (a) => (isEvm(a.chain) ? 'evm' : a.chain);
