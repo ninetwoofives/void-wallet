@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.11.3)
+# Void Wallet (v0.11.4)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -93,6 +93,23 @@ The wallet checks the genesis hash or chain id before it uses that node.
 
 ### Coin pictures
 Every coin shows a round picture. The main coins' pictures (SOL, ETH, BTC, BNB, HYPE, USDC, USDT, DAI, JUP, BONK) are built into the wallet, from Trust Wallet's MIT-licensed asset list, and are matched by the coin itself, never by a name a fake token could copy. Other tokens use the picture from Jupiter's token list, loaded from Jupiter's image host; SET → coin pictures from the web turns that off and shows a letter instead.
+
+### Coin pages, selling and entry prices
+
+Tap any coin on home to open its page: balance, value, price, a chart, and [ SELL ] [ BUY ] [ SEND ] [ RECEIVE ].
+SELL picks how much (25% / 50% / 75% / ALL) and what you get back (the chain's own coin or USDC), shows an estimate,
+then the usual review and hold-to-confirm. Selling and buying run on mainnet only.
+
+For Solana tokens the page shows where you entered: the average price you paid, what it's worth now and your
+profit or loss. Buys and sales made in Void are recorded as they happen; for coins bought elsewhere, Void reads the
+token account's recent transactions once per session and works out what you paid (in USDC, or in SOL priced at
+that hour from GeckoTerminal). Gifts and coin-for-coin swaps don't set an entry. Network fees are not counted.
+The entry shows as a dotted line on the chart, with ▲ for buys and ▼ for sales.
+
+### Bitcoin server
+
+Bitcoin balances come from mempool.space. If it is busy or can't be reached, Void retries once and then uses
+Blockstream's server (blockstream.info), which serves the same API. A server you type in SET is used alone.
 
 ### Tokens you bought elsewhere
 The free mainnet node won't list every token a wallet holds. So Void looks at your last 25 transactions for tokens that arrived (a swap in Void, or a buy in another app like Axiom), remembers them, names them from Jupiter's verified list and prices them from Jupiter. Tokens you swap into inside Void are remembered straight away. With your own node (SET → node), every token shows without this. The free node also answers at most 10 accounts per request, so Void asks in groups of 10.

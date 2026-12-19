@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Void Wallet",
   "short_name": "Void",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "description": "Quantum-ready wallet for Solana, Ethereum and Bitcoin. Tokens, NFTs, swaps and website connection, with an approval for every signature.",
   "action": {
     "default_popup": "popup.html?popup=1",
@@ -46,6 +46,7 @@
     "https://rpc-gel-sepolia.inkonchain.com/*",
     "https://rpc-gel.inkonchain.com/*",
     "https://mempool.space/*",
+    "https://blockstream.info/*",
     "https://lite-api.jup.ag/*",
     "https://api.jup.ag/*",
     "https://aggregator-api.kyberswap.com/*",

@@ -63,8 +63,27 @@ export function buildSend({ utxos, to, amount, feeRate, changeAddress, net, swee
 }
 
 // Esplora API (mempool.space and blockstream.info speak it)
-export function esplora(base, fetchFn = (...a) => fetch(...a)) {
-  const get = async (path, text) => { const r = await fetchFn(base + path); if (!r.ok) throw new Error(`api ${r.status}`); return text ? r.text() : r.json(); };
+// bases: one Esplora API address, or a list tried in order. A busy server ("too many requests",
+// a 5xx, or no answer) is retried once, then the next one takes over for the rest of this client's life,
+// so one hiccup on mempool.space doesn't make bitcoin "unreachable".
+export function esplora(bases, fetchFn = (...a) => fetch(...a), wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  const list = (Array.isArray(bases) ? bases : [bases]).filter(Boolean);
+  let at = 0;
+  const busy = (s) => s === 429 || s >= 500;
+  const get = async (path, text) => {
+    let last;
+    for (let k = at; k < list.length; k++) {
+      for (let tries = 0; tries < 2; tries++) {
+        let r;
+        try { r = await fetchFn(list[k] + path); } catch (e) { last = e; if (tries === 0) { await wait(700); continue; } break; }
+        if (r.ok) { at = k; return text ? r.text() : r.json(); }
+        last = new Error(`api ${r.status}`);
+        if (!busy(r.status)) throw last; // a real answer (bad address, not found): don't ask elsewhere
+        if (tries === 0) await wait(r.status === 429 ? 1500 : 700);
+      }
+    }
+    throw last || new Error('no bitcoin api');
+  };
   return {
     address: (a) => get(`/address/${a}`),
     utxos: (a) => get(`/address/${a}/utxo`),
@@ -77,9 +96,19 @@ export function esplora(base, fetchFn = (...a) => fetch(...a)) {
       if (!(v > 0) || v > 1000) throw new Error(`bitcoin fee rate looks wrong (${v} sat/vB)`);
       return v;
     },
+    // sent to one server; only if it can't be reached at all (or is busy) is the next one tried.
+    // A refusal of the transaction itself is reported as is, never resent elsewhere.
     async broadcast(txHex) {
-      const r = await fetchFn(base + '/tx', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: txHex });
-      const body = await r.text(); if (!r.ok) throw new Error(body.slice(0, 160) || `api ${r.status}`); return body.trim();
+      let last;
+      for (let k = at; k < list.length; k++) {
+        let r;
+        try { r = await fetchFn(list[k] + '/tx', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: txHex }); } catch (e) { last = e; continue; }
+        const body = await r.text();
+        if (r.ok) return body.trim();
+        last = new Error(body.slice(0, 160) || `api ${r.status}`);
+        if (!busy(r.status)) throw last;
+      }
+      throw last || new Error('no bitcoin api');
     },
   };
 }

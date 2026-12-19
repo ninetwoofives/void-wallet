@@ -149,3 +149,30 @@ test('token list falls back to direct reads when the node refuses to list token 
   assert.deepEqual(toks.map((t) => [t.mint, t.balance, t.account, t.decimals, t.frozen]), [[mint, 1234567n, ata, 6, false]]);
   await assert.rejects(r.tokens(owner), (e) => e.status === 403);
 });
+
+test('bitcoin api: retries a busy server, then uses the backup; a real refusal is not resent', async () => {
+  const { esplora } = await import('../src/btc.js');
+  const calls = [];
+  const res = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const plan = { 'https://a': [429, 429, 200], 'https://b': [200, 200] };
+  const fetchFn = async (url) => {
+    const host = url.match(/^https:\/\/[a-z]/)[0]; calls.push(host);
+    const s = plan[host].shift(); if (s === undefined) throw new Error('no more');
+    return res(s, { chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } });
+  };
+  const api = esplora(['https://a', 'https://b'], fetchFn, async () => {});
+  await api.address('x');
+  assert.deepEqual(calls, ['https://a', 'https://a', 'https://b'], 'busy twice, then the backup');
+  await api.address('y');
+  assert.equal(calls.at(-1), 'https://b', 'stays on the backup');
+  // a 400 (bad address) is a real answer: thrown at once, not retried or resent
+  let n = 0;
+  const one = esplora(['https://a', 'https://b'], async () => { n++; return res(400, {}); }, async () => {});
+  await assert.rejects(one.address('bad'), /api 400/);
+  assert.equal(n, 1);
+  // a server that can't be reached at all: retried once, then the backup
+  const seen = [];
+  const down = esplora(['https://a', 'https://b'], async (u) => { seen.push(u[8]); if (u.startsWith('https://a')) throw new TypeError('Failed to fetch'); return res(200, 'ok'); }, async () => {});
+  await down.address('z');
+  assert.deepEqual(seen, ['a', 'a', 'b']);
+});
