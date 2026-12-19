@@ -1,8 +1,10 @@
+import { logoSvg } from './logo.js';
 // Runs in the page. Gives websites an Ethereum provider (EIP-1193, announced with EIP-6963)
 // and a Solana wallet (Wallet Standard). Every request goes to the extension; nothing here can sign.
 (() => {
   if (window.__voidWallet) return;
-  const ICON = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#000"/><circle cx="64" cy="64" r="40" fill="#000" stroke="#FF3344" stroke-width="6"/></svg>');
+  // the same mark as the toolbar icon: the red spiral on a round black disc
+  const ICON = 'data:image/svg+xml;base64,' + btoa(logoSvg({ size: 128, badge: true, glow: false }).replace(/\n\s*/g, ''));
   const origin = location.origin;
   let seq = 0, state = null;
   const waits = new Map();

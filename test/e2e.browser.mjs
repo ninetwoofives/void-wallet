@@ -714,6 +714,9 @@ await dapp.goto('https://dapp.test/');
 await dapp.waitForFunction(() => window.__voidWallet && window.ethereum?.chainId === '0xaa36a7', null, { timeout: 10000 });
 const announced = await dapp.evaluate(() => new Promise((res) => { const l = []; window.addEventListener('eip6963:announceProvider', (e) => l.push(e.detail.info.name)); window.dispatchEvent(new Event('eip6963:requestProvider')); setTimeout(() => res(l), 200); }));
 if (!announced.includes('Void Wallet')) fail('EIP-6963 not announced');
+// the icon websites show is today's logo (red spiral on a black disc), not an old copy
+const wIcon = await dapp.evaluate(() => new Promise((res) => { window.addEventListener('eip6963:announceProvider', (e) => res(e.detail.info.icon)); window.dispatchEvent(new Event('eip6963:requestProvider')); }));
+{ const { logoSvg } = await import('../src/logo.js'); if (wIcon !== 'data:image/svg+xml;base64,' + Buffer.from(logoSvg({ size: 128, badge: true, glow: false }).replace(/\n\s*/g, '')).toString('base64')) fail('websites get an old wallet icon'); }
 const approval = async (run, act, name) => {
   const waitWin = ctx.waitForEvent('page', { predicate: (p) => p.url().includes('popup.html?req='), timeout: 15000 });
   const res = run();
