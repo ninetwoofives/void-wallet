@@ -252,7 +252,7 @@ const rpcRoute = (fn) => async (route) => {
   catch (e) { route.fulfill({ json: { jsonrpc: '2.0', id: body.id, error: { code: -32000, message: e.message } } }); }
 };
 await ctx.route('https://api.devnet.solana.com/**', rpcRoute(solHandler('test')));
-await ctx.route('https://api.mainnet-beta.solana.com/**', rpcRoute(solHandler('main')));
+await ctx.route('https://solana-rpc.publicnode.com/**', rpcRoute(solHandler('main')));
 await ctx.route('https://ethereum-sepolia-rpc.publicnode.com/**', rpcRoute(ethHandler('test')));
 await ctx.route('https://ethereum-rpc.publicnode.com/**', rpcRoute(ethHandler('main')));
 for (const [c, u] of [['base', 'base-sepolia-rpc.publicnode.com'], ['bnb', 'bsc-testnet-rpc.publicnode.com'], ['hype', 'rpc.hyperliquid-testnet.xyz'], ['hood', 'rpc.testnet.chain.robinhood.com'], ['arc', 'rpc.testnet.arc.io'], ['ink', 'rpc-gel-sepolia.inkonchain.com']]) await ctx.route(`https://${u}/**`, rpcRoute(ethHandler('test', c)));
@@ -273,6 +273,14 @@ const pool = C.randomBytes(32), POOL = S.solAddress(pool);
 // market: a real token-search response saved from lite-api.jup.ag, served for search and top lists
 const JUP_TOKENS = readFileSync(new URL('./fixtures/jup-search-bonk.json', import.meta.url), 'utf8');
 await ctx.route('https://lite-api.jup.ag/tokens/v2/**', (r) => r.fulfill({ contentType: 'application/json', body: JUP_TOKENS }));
+let chartCalls = 0; // the TRADE chart: one pool against USDC, then 80 hourly candles
+await ctx.route('https://api.geckoterminal.com/**', (r) => {
+  chartCalls++;
+  const u = new URL(r.request().url()), m = u.pathname.match(/tokens\/([^/]+)\/pools/);
+  if (m) return r.fulfill({ json: { data: [{ id: 'solana_POOL', attributes: { address: 'POOL', volume_usd: { h24: '1' } }, relationships: { base_token: { data: { id: 'solana_' + m[1] } }, quote_token: { data: { id: 'solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' } } } }] } });
+  const now = Math.floor(Date.now() / 3.6e6) * 3600;
+  return r.fulfill({ json: { data: { attributes: { ohlcv_list: Array.from({ length: 80 }, (_, i) => [now - i * 3600, 1, 1.02, 0.98, 1 + (i % 5) / 100, 1000]) } } } });
+});
 await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
   const u = new URL(route.request().url());
   if (u.pathname.endsWith('/quote')) {
@@ -310,12 +318,16 @@ page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.text()) && errors.push('console: ' + m.text()));
 let n = 0; const shot = async (name) => page.screenshot({ path: `${SHOTS}/${String(++n).padStart(2, '0')}-${name}.png` });
 const click = (sel) => page.locator(sel).first().click();
+// the send and burn screens list one chain's coins at a time: pick the chain card first
+const chainFor = async (id) => { const g = id === 'sol' || id.startsWith('spl:') ? 'sol' : id === 'btc' ? 'btc' : 'evm'; const c = page.locator(`.cbar [data-c="${g}"]`); if (await c.count() && !(await c.first().getAttribute('class'))?.includes('on')) { await c.first().click(); await page.waitForTimeout(150); } };
+const more = async (k) => { await click('nav [data-more]'); await click(`.sheet [data-go="${k}"]`); }; // NFTS, BURN, SETTINGS sit behind MORE
+const toSettings = async () => { const b = page.locator('.top [data-go="settings"]'); if (await b.count()) await b.first().click(); else await more('settings'); };
 const waitOr = async (sel) => { try { await page.waitForSelector(sel, { timeout: 15000 }); } catch (e) { await shot('FAILED'); throw new Error(`${sel} never showed; screen error: ${await page.locator('#err').textContent().catch(() => '?')}`); } };
 const hold = async (sel, pg = page) => { const b = pg.locator(sel).first(); await b.waitFor(); const box = await b.boundingBox(); await pg.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await pg.mouse.down(); await pg.waitForTimeout(1600); await pg.mouse.up(); };
 const holeMode = () => page.locator('#hole').getAttribute('class');
 const review = async (asset, to, amount) => {
   await click('[data-go="send"]'); await page.waitForSelector('#as');
-  await page.selectOption('#as', asset); await page.waitForTimeout(150);
+  await chainFor(asset); await page.selectOption('#as', asset); await page.waitForTimeout(150);
   await page.fill('#to', to); await page.fill('#amt', amount); await click('text=[ REVIEW ]');
   await page.waitForSelector('text=network:', { timeout: 15000 });
 };
@@ -352,10 +364,11 @@ for (const lab of await page.locator('label.f').allTextContents()) { const i = +
 await click('#seal');
 await page.waitForSelector('text=NO VALUE · PRACTICE', { timeout: 20000 });
 await page.waitForSelector('text=exposed coins', { timeout: 15000 }); await page.waitForTimeout(600); await shot('home-test');
-const rows = await page.locator('.list .li').allTextContents();
+const rows = await page.locator('.list .li:not(.evmmore)').allTextContents(); // .evmmore only points to the empty networks
 for (const want of ['SOL', 'ETH', 'BTC', 'USDC']) if (!rows.some((r) => r.includes(want))) fail('missing row ' + want + ': ' + rows.join(' / '));
 if (!rows.some((r) => r.includes('base sepolia · key on-chain') && r.includes('0.02'))) fail('no Base row: ' + rows.join(' / '));
 if (rows.some((r) => r.includes('bnb testnet') || r.includes('hyperevm'))) fail('empty chains should stay hidden');
+if (!/bnb.*hyperevm/.test(await page.locator('.evmmore').textContent())) fail('the home list should point to the empty networks');
 if (!rows.some((r) => r.includes('BTC') && r.includes('0.0014'))) fail('btc balance wrong: ' + rows.join(' / '));
 step('home: SOL, ETH, BTC, 2× USDC with balances');
 
@@ -428,7 +441,7 @@ await click('text=[ HOME ]');
 
 // ---------------- burn ----------------
 const burn = async (asset, amount, name) => {
-  await click('nav [data-go="burn"]'); await page.waitForSelector('text=COINS & TOKENS'); await shot('burn-tab');
+  await more('burn'); await page.waitForSelector('text=COINS & TOKENS'); await shot('burn-tab');
   await click(`[data-go="burncoin"][data-arg="${asset}"]`); await page.waitForSelector('text=[ REVIEW BURN ]');
   if (await page.locator('#as').inputValue() !== asset) fail('burn tab opened the wrong asset'); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
   await page.fill('#amt', amount); await shot('burn-' + name); await click('text=[ REVIEW BURN ]');
@@ -438,7 +451,7 @@ const burn = async (asset, amount, name) => {
 };
 { // the confirm word is required
   if (await page.locator('[data-go="send"] ~ [data-go="burn"], form[data-form="send"] [data-go="burn"]').count()) fail('burn button still on the send screen');
-  await click('nav [data-go="burn"]'); await click(`[data-go="burncoin"][data-arg="spl:${USDC.test}"]`); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
+  await more('burn'); await click(`[data-go="burncoin"][data-arg="spl:${USDC.test}"]`); await page.waitForSelector('text=[ REVIEW BURN ]'); await page.waitForTimeout(150);
   await page.fill('#amt', '1'); await click('text=[ REVIEW BURN ]'); await page.waitForSelector('[data-hold="burn"]', { timeout: 15000 });
   await hold('[data-hold="burn"]'); await page.waitForSelector('text=type burn to confirm');
   if (tokAmount('test', S.ataOf(me.sol, USDC.test)) !== 20_000_000n) fail('burned without the word');
@@ -464,11 +477,11 @@ step('burn: 0.0001 BTC into an OP_RETURN output (signatures verified)');
   const lam = (a) => { const x = vm.getAccount(a); return x.exists ? BigInt(x.lamports) : 0n; };
   const tokOf = (a) => { const x = vm.getAccount(a); return x.exists ? new DataView(Uint8Array.from(x.data).buffer).getBigUint64(64, true) : 0n; };
   const rent = BigInt(vm.minimumBalanceForRentExemption(BigInt(QV.VAULT_LEN)));
-  await click('[data-go="qvault"]'); await page.waitForSelector('text=vault not set up'); await page.waitForTimeout(300); await shot('vault-none');
+  await click('[data-go="qvault"]'); await page.waitForSelector("text=vault isn't live on testnet yet"); await click('[data-go="qvHow"]'); await page.waitForSelector('text=TIME LOCK'); await shot('vault-how'); await click('text=[ GOT IT ]'); await page.waitForSelector('[data-go="qvcfg"]'); await page.waitForTimeout(300); await shot('vault-none');
   await click('[data-go="qvcfg"]'); await page.fill('#pid', VAULT_PROG); await shot('vault-cfg'); await click('text=[ SAVE ]');
   await page.waitForSelector('text=[ CREATE VAULT ]', { timeout: 15000 }); await page.waitForTimeout(500); await shot('vault-empty');
   // settings: 1 SOL / 1 USDC instant per day, 24h lock, recovery code on
-  await click('text=[ CREATE VAULT ]'); await click('[data-act="instant"][data-v="1"]'); await page.waitForTimeout(200); await shot('vault-new');
+  await click('text=[ CREATE VAULT ]'); await click('[data-act="custom"]'); await click('[data-act="instant"][data-v="1"]'); await page.waitForTimeout(200); await shot('vault-new');
   await click('text=[ NEXT ]'); await page.waitForSelector('.words span');
   const code = await page.evaluate(() => [...document.querySelectorAll('.words span')].map((s) => s.lastChild.textContent).join(' '));
   const ask = +(await page.locator('label[for="w"]').innerText()).match(/#(\d+)/)[1];
@@ -527,14 +540,14 @@ step('burn: 0.0001 BTC into an OP_RETURN output (signatures verified)');
   if (read().pending.length || read().rseq !== 1n) fail('recovery cancel failed');
   step('vault: recovery code cancelled a waiting request (as it would a thief\'s)');
 
-  await click('nav [data-go="settings"]'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v="0.5"]'); await shot('autoseal-cfg');
-  await click('[data-go="settings"]'); await click('nav [data-go="home"]'); await page.waitForSelector('text=[ seal it ]', { timeout: 20000 }); await shot('autoseal-home');
+  await more('settings'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v="0.5"]'); await shot('autoseal-cfg');
+  await toSettings(); await click('nav [data-go="home"]'); await page.waitForSelector('text=[ seal it ]', { timeout: 20000 }); await shot('autoseal-home');
   const before = lam(VA);
   await click('text=[ seal it ]'); await page.waitForSelector('text=AUTO-SEAL'); await shot('autoseal-in'); await hold('[data-hold="seal"]');
   await page.waitForSelector('text=KEY #5 UNUSED', { timeout: 30000 });
   const solLeft = lam(me.sol);
   if (lam(VA) <= before || solLeft > 520_000_000n + 20_000_000n || solLeft < 500_000_000n) fail(`auto-seal kept ${solLeft} outside`);
-  await click('nav [data-go="settings"]'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v=""]'); await click('[data-go="settings"]');
+  await more('settings'); await click('[data-go="sealcfg"]'); await click('[data-act="pick"][data-v=""]'); await toSettings();
   step('auto-seal: one tap moved everything over 0.5 SOL into the vault');
 
   await click('nav [data-go="home"]'); await click('[data-go="receive"]'); await click('[data-arg="vault"]');
@@ -550,7 +563,7 @@ step('burn: 0.0001 BTC into an OP_RETURN output (signatures verified)');
 svm.main.airdrop(me.sol, lamports(3_000_000_000n)); // $300 at the mock price
 eth.main.bal[me.eth0] = 5n * 10n ** 16n; // 0.05 ETH = $150
 evm.base.main.bal[me.eth0] = 2n * 10n ** 16n; // 0.02 ETH on Base
-await click('[data-go="settings"]'); await click('[data-go="net"]'); await page.waitForTimeout(300); await shot('net-switch');
+await toSettings(); await click('[data-go="net"]'); await page.waitForTimeout(300); await shot('net-switch');
 await hold('[data-hold="toMain"]'); await page.waitForSelector('text=tick the box first');
 await page.check('#ack'); await hold('[data-hold="toMain"]');
 await page.waitForSelector('text=REAL MONEY · UNAUDITED', { timeout: 15000 }); await page.waitForSelector('text=$300.00', { timeout: 15000 }); await page.waitForTimeout(500); await shot('home-main');
@@ -575,10 +588,13 @@ await toHome();
 await click('nav [data-go="market"]'); await page.waitForSelector('text=MOST TRADED'); await page.waitForSelector('[data-act="open"]', { timeout: 15000 }); await page.waitForTimeout(300); await shot('market');
 await page.fill('#q', 'bonk'); await page.press('#q', 'Enter'); await page.waitForSelector('[data-act="open"]'); await click('[data-act="open"]');
 await page.waitForSelector('text=verified by jupiter'); for (const want of ['supply is fixed', "can't be frozen", 'deep liquidity']) if (!(await page.locator(`text=${want}`).count())) fail('token page missing ' + want);
+await page.waitForSelector('#chart svg .cb', { timeout: 15000 }); if ((await page.locator('#chart .cb').count()) !== 80) fail('chart should draw 80 candles');
+await click('[data-act="tf"][data-tf="1D"]'); await click('#cmode'); await page.waitForSelector('#chart svg .cl'); if (!chartCalls) fail('chart never asked for candles');
+await click('#cmode'); await page.waitForSelector('#chart svg .cb');
 await page.waitForTimeout(300); await shot('token');
 await click('[data-act="buy"]'); await page.waitForSelector('text=[ GET QUOTE ]');
 if ((await page.inputValue('#stt')) !== 'spl:DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263') fail('buy did not pick the token');
-step('trade: market list, token search, safety facts, BUY opens a SOL → BONK swap');
+step('trade: market list, token search, safety facts, candle + line chart, BUY opens a SOL → BONK swap');
 await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.waitForSelector('text=[ GET QUOTE ]'); await page.waitForSelector('.quick button'); await page.waitForTimeout(300);
 await click('.quick button >> text=$5');
 if ((await page.inputValue('#amt')) !== '0.05') fail('quick $5 should fill 0.05 SOL, got ' + (await page.inputValue('#amt')));
@@ -589,14 +605,14 @@ await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { time
 if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 10_000_000n) fail('jupiter swap: USDC not received');
 step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arrived)');
 await toHome();
-await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.selectOption('#sc', 'eth'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="eth"]'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await shot('swap-review-eth');
 if (!(await page.locator('text=kyberswap router').count())) fail('router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
 if (eth.main.tok[ERC_USDC.main]?.[me.eth0] !== 30_000_000n) fail('kyber swap: USDC not received');
 step('swap ETH → USDC via kyberswap (30 USDC arrived)');
 await toHome();
-await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.selectOption('#sc', 'eth'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="eth"]'); await page.waitForSelector('text=kyberswap');
 await page.selectOption('#sf', 'erc20:' + ERC_USDC.main); await page.waitForTimeout(200);
 await page.fill('#amt', '5'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW');
 if (!(await page.locator('text=approves exactly 5 USDC, not unlimited').count())) fail('no exact approval');
@@ -604,7 +620,7 @@ await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { time
 if (eth.main.tok[ERC_USDC.main][me.eth0] !== 25_000_000n || eth.main.allow[ERC_USDC.main][me.eth0][ROUTER] !== 0n) fail('usdc → eth swap wrong');
 step('swap USDC → ETH: exact approval, then swap (allowance back to 0)');
 await toHome();
-await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await page.selectOption('#sc', 'base'); await page.waitForSelector('text=kyberswap');
+await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="base"]'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await page.waitForTimeout(300); await shot('swap-review-base');
 if (!(await page.locator('text=kyberswap router').count())) fail('base router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
@@ -613,11 +629,11 @@ step('swap ETH → USDC on Base via kyberswap (30 USDC arrived on Base)');
 
 // ---- send limit off + quick amounts on send ----
 await toHome();
-await click('nav [data-go="settings"]'); await click('[data-act="limit"][data-m="0"]'); await page.waitForSelector('text=turn off the send limit'); await shot('limit-off');
+await more('settings'); await click('[data-act="limit"][data-m="0"]'); await page.waitForSelector('text=turn off the send limit'); await shot('limit-off');
 await hold('[data-hold="off"]'); await page.waitForSelector('text=tick the box first');
 await page.check('#ack'); await hold('[data-hold="off"]'); await page.waitForSelector('text=send limit');
 await toHome();
-await click('[data-go="send"]'); await page.waitForSelector('#as'); await page.selectOption('#as', 'sol'); await page.waitForTimeout(150);
+await click('[data-go="send"]'); await page.waitForSelector('#as'); await chainFor('sol'); await page.selectOption('#as', 'sol'); await page.waitForTimeout(150);
 await click('.quick button >> text=$100');
 if ((await page.inputValue('#amt')) !== '1') fail('quick $100 should fill 1 SOL, got ' + (await page.inputValue('#amt')));
 await shot('send-quick');
@@ -626,11 +642,11 @@ if (!(await page.locator('text=$200.00 · no send limit').count()) || !(await pa
 step('limit off: $200 send allowed after tick + hold; quick $5/$100 fill the right amounts');
 await click('[aria-label="Back"]'); await page.waitForTimeout(200);
 await click('[aria-label="Back"]'); await page.waitForSelector('text=REAL MONEY · UNAUDITED');
-await click('[data-go="settings"]'); await click('[data-go="net"]'); await click('text=[ BACK TO TESTNET ]');
+await toSettings(); await click('[data-go="net"]'); await click('text=[ BACK TO TESTNET ]');
 await page.waitForSelector('text=NO VALUE · PRACTICE'); step('back to testnet');
 
 // ---- NFTs (devnet) ----
-await click('nav [data-go="nfts"]'); await page.waitForSelector('.nft', { timeout: 15000 }); await page.waitForTimeout(300); await shot('nfts');
+await more('nfts'); await page.waitForSelector('.nft', { timeout: 15000 }); await page.waitForTimeout(300); await shot('nfts');
 if (await page.locator('.nft img').count()) fail('pictures should be off by default');
 await click('text=[ pics on ]'); await page.waitForSelector('.nft img', { timeout: 10000 }); await page.waitForTimeout(300); await shot('nfts-pictures');
 await click('.nft'); await page.waitForSelector('text=SEND TO');
@@ -698,7 +714,7 @@ if (!r.text.includes('UNSAFE · BLOCKED') || r.res.code !== 4001) fail('assign d
 step('solana site: wallet standard connect, signMessage, tx with balance preview executed, drainer blocked');
 
 await page.bringToFront();
-await click('nav [data-go="settings"]'); await click('[data-go="sites"]'); await page.waitForSelector('text=dapp.test'); await shot('sites');
+await more('settings'); await click('[data-go="sites"]'); await page.waitForSelector('text=dapp.test'); await shot('sites');
 await click('[data-act="rm"]'); await page.waitForSelector('text=none.');
 await dapp.waitForFunction(() => window.ethereum.selectedAddress === null && window.__w[0].accounts.length === 0, null, { timeout: 5000 });
 if ((await dapp.evaluate(() => window.ethereum.request({ method: 'eth_accounts' }))).length) fail('still connected');

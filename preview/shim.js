@@ -391,6 +391,21 @@ globalThis.fetch = async (input, opts = {}) => {
     const q = new URL(url).searchParams.get('query');
     return reply(q ? TOKENS.filter((t) => (t.symbol + t.name + t.id).toLowerCase().includes(q.toLowerCase())) : TOKENS);
   }
+  if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/solana/')) { // made-up candles, steady per token
+    const u = new URL(url), m = u.pathname.match(/tokens\/([^/]+)\/pools/);
+    if (m) return reply({ data: [{ id: 'solana_POOL' + m[1], attributes: { address: 'POOL' + m[1], volume_usd: { h24: '1000000' } },
+      relationships: { base_token: { data: { id: 'solana_' + m[1] } }, quote_token: { data: { id: 'solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' } } } }] });
+    const mint = u.searchParams.get('token'), per = { minute: 60, hour: 3600, day: 86400 }[u.pathname.split('/').pop()] * (+u.searchParams.get('aggregate') || 1);
+    const tok = TOKENS.find((x) => x.id === mint), n = +u.searchParams.get('limit') || 80, end = Math.floor(Date.now() / 1000 / per) * per;
+    let seed = [...mint].reduce((s, c) => s * 31 + c.charCodeAt(0) >>> 0, per), px = tok?.usdPrice ?? 0.00002;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+    const vol = tok?.symbol === 'USDC' ? 0.0004 : 0.018, out = [];
+    for (let i = 0; i < n; i++) { // walk back from today's price
+      const c = px, o = c / (1 + (rnd() - 0.5) * vol * 2), h = Math.max(o, c) * (1 + rnd() * vol), l = Math.min(o, c) * (1 - rnd() * vol);
+      out.push([end - i * per, o, h, l, c, 2e4 + rnd() * 1e5]); px = o;
+    }
+    return reply({ data: { attributes: { ohlcv_list: out } } });
+  }
   if (/jup\.ag|kyberswap/.test(url)) return reply({ error: 'swaps need the real network: try them in the extension' }, 503);
   if (url.startsWith('data:') || url.startsWith('blob:')) return realFetch(input, opts);
   throw new TypeError('preview: offline');
