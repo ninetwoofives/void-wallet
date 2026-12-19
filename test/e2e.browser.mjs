@@ -13,6 +13,7 @@ import { Transaction as EthTx } from 'ethers';
 import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from 'tiny-secp256k1';
 import { base58, base64 } from '@scure/base';
+import { FEE } from '../src/fee.js';
 import * as C from '../src/core.js';
 import * as S from '../src/sol.js';
 import * as E from '../src/eth.js';
@@ -192,6 +193,8 @@ function routerSwap(st, from, value, data, dry) {
     if (!dry) { st.allow[tin][from][ROUTER] = al - ain; st.tok[tin][from] -= ain; }
   }
   if (dry) return;
+  const fee = data.length >= 330 ? BigInt('0x' + data.slice(266, 330)) : 0n, fr = FEE.evm.toLowerCase(); // Void's 0.5%, taken from the coin paid in
+  if (fee) { if (tin === NATIVE_E) st.bal[fr] = (st.bal[fr] ?? 0n) + fee; else (st.tok[tin] ||= {})[fr] = (st.tok[tin][fr] ?? 0n) + fee; }
   if (tout === NATIVE_E) st.bal[from] = (st.bal[from] ?? 0n) + aout;
   else (st.tok[tout] ||= {})[from] = (st.tok[tout][from] ?? 0n) + aout;
   seen.swap.push({ tin, tout, ain, aout });
@@ -255,6 +258,14 @@ const rpcRoute = (fn) => async (route) => {
   try { route.fulfill({ json: { jsonrpc: '2.0', id: body.id, result: await fn(body) } }); }
   catch (e) { route.fulfill({ json: { jsonrpc: '2.0', id: body.id, error: { code: -32000, message: e.message } } }); }
 };
+// token pictures from Jupiter's list live on outside hosts: answer every outside picture with a stand-in
+// (registered first, so every more specific route below wins over it)
+const picHosts = new Set();
+await ctx.route(/^https:\/\//, (r) => {
+  if (r.request().resourceType() !== 'image') return r.fallback();
+  picHosts.add(new URL(r.request().url()).host);
+  return r.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DwHwyBNAMDA8N/BgB1fwX7WVhGQgAAAABJRU5ErkJggg==', 'base64') });
+});
 await ctx.route('https://api.devnet.solana.com/**', rpcRoute(solHandler('test')));
 await ctx.route('https://solana-rpc.publicnode.com/**', rpcRoute(solHandler('main')));
 await ctx.route('https://ethereum-sepolia-rpc.publicnode.com/**', rpcRoute(ethHandler('test')));
@@ -273,12 +284,15 @@ const pool = C.randomBytes(32), POOL = S.solAddress(pool);
   svm.main.setAccount({ address: SW.JUP_PROGRAM, data: memo.data, executable: true, lamports: memo.lamports, programAddress: memo.programAddress, space: BigInt(memo.data.length) });
   svm.main.airdrop(POOL, lamports(1_000_000_000n));
   svm.main.setAccount({ address: S.ataOf(POOL, USDC.main), data: packTok(USDC.main, POOL, 1_000_000_000n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
+  // the fee wallet's USDC account, so swaps into USDC carry Void's 0.5%
+  svm.main.setAccount({ address: S.ataOf(FEE.sol, USDC.main), data: packTok(USDC.main, FEE.sol, 0n), executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
 }
+const feeSeen = { jup: 0, kyber: 0 };
 // market: a real token-search response saved from lite-api.jup.ag, served for search and top lists
 const JUP_TOKENS = readFileSync(new URL('./fixtures/jup-search-bonk.json', import.meta.url), 'utf8');
 const NVDA = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
 await ctx.route('https://lite-api.jup.ag/tokens/v2/**', (r) => r.request().url().includes(NVDA)
-  ? r.fulfill({ json: [{ id: NVDA, name: 'NVIDIA xStock', symbol: 'NVDAx', decimals: 8, isVerified: true, tokenProgram: S.PROGRAM.token }] })
+  ? r.fulfill({ json: [{ id: NVDA, name: 'NVIDIA xStock', symbol: 'NVDAx', decimals: 8, isVerified: true, tokenProgram: S.PROGRAM.token, icon: 'https://static.datapi.jup.ag/token-icons/nvdax.png' }] })
   : r.fulfill({ contentType: 'application/json', body: JUP_TOKENS }));
 let chartCalls = 0; // the TRADE chart: one pool against USDC, then 80 hourly candles
 await ctx.route('https://api.geckoterminal.com/**', (r) => {
@@ -291,12 +305,14 @@ await ctx.route('https://api.geckoterminal.com/**', (r) => {
 await ctx.route('https://lite-api.jup.ag/swap/v1/**', async (route) => {
   const u = new URL(route.request().url());
   if (u.pathname.endsWith('/quote')) {
-    const amount = BigInt(u.searchParams.get('amount')), out = amount / 10n; // 1 SOL = 100 USDC
-    return route.fulfill({ json: { inputMint: u.searchParams.get('inputMint'), outputMint: u.searchParams.get('outputMint'), inAmount: String(amount), outAmount: String(out), otherAmountThreshold: String((out * 995n) / 1000n), priceImpactPct: '0.0004', routePlan: [{ swapInfo: { label: 'Mock AMM' } }] } });
+    const amount = BigInt(u.searchParams.get('amount')), bps = BigInt(u.searchParams.get('platformFeeBps') || 0), gross = amount / 10n; // 1 SOL = 100 USDC
+    const fee = (gross * bps) / 10000n, out = gross - fee;
+    return route.fulfill({ json: { inputMint: u.searchParams.get('inputMint'), outputMint: u.searchParams.get('outputMint'), inAmount: String(amount), outAmount: String(out), otherAmountThreshold: String((out * 995n) / 1000n), priceImpactPct: '0.0004', routePlan: [{ swapInfo: { label: 'Mock AMM' } }], ...(bps ? { platformFee: { amount: String(fee), feeBps: Number(bps) } } : {}) } });
   }
   const body = JSON.parse(route.request().postData()), user = body.userPublicKey, q = body.quoteResponse;
   const ixs = [S.ix.cuLimit(200_000), S.ix.transfer(user, POOL, BigInt(q.inAmount)), S.ix.createAtaIdempotent(user, S.ataOf(user, USDC.main), user, USDC.main, S.PROGRAM.token),
     S.ix.transferChecked(S.ataOf(POOL, USDC.main), USDC.main, S.ataOf(user, USDC.main), POOL, BigInt(q.outAmount), 6, S.PROGRAM.token), { programId: SW.JUP_PROGRAM, keys: [], data: new TextEncoder().encode('route') }];
+  if (body.feeAccount) { feeSeen.jup++; ixs.splice(4, 0, S.ix.transferChecked(S.ataOf(POOL, USDC.main), USDC.main, body.feeAccount, POOL, BigInt(q.platformFee.amount), 6, S.PROGRAM.token)); }
   const m = S.compileMessage(user, ixs, svm.main.latestBlockhash());
   if (m.signers.join() !== [user, POOL].join()) return route.fulfill({ status: 500, body: 'signers' });
   const tx = concatBytes(Uint8Array.of(2), new Uint8Array(64), ed25519.sign(m.bytes, pool), m.bytes);
@@ -308,13 +324,18 @@ await ctx.route(/^https:\/\/aggregator-api\.kyberswap\.com\/(ethereum|base|bsc|h
   if (route.request().headers()['x-client-id'] !== 'void-wallet') errors.push('kyber: no client id');
   if (u.pathname.endsWith('/routes')) {
     const tin = u.searchParams.get('tokenIn').toLowerCase(), tout = u.searchParams.get('tokenOut').toLowerCase(), ain = BigInt(u.searchParams.get('amountIn'));
-    const aout = tin === NATIVE_E ? (ain * 3000n) / 10n ** 12n : (ain * 10n ** 12n) / 3000n;
-    return route.fulfill({ json: { code: 0, data: { routerAddress: SW.KYBER_ROUTER, routeSummary: { tokenIn: tin, tokenOut: tout, amountIn: String(ain), amountOut: String(aout), amountInUsd: '1', amountOutUsd: '0.999', route: [[{ exchange: 'mock-pool' }]] } } } });
+    const fr = u.searchParams.get('feeReceiver'), fbps = BigInt(u.searchParams.get('feeAmount') || 0), net = ain - (ain * fbps) / 10000n;
+    if (fr) { feeSeen.kyber++; if (fr !== FEE.evm) errors.push('kyber: fee to the wrong address ' + fr); }
+    const aout = tin === NATIVE_E ? (net * 3000n) / 10n ** 12n : (net * 10n ** 12n) / 3000n;
+    const extraFee = fr ? { feeAmount: String(fbps), chargeFeeBy: u.searchParams.get('chargeFeeBy'), isInBps: u.searchParams.get('isInBps') === 'true', feeReceiver: fr.toLowerCase() } : { feeAmount: '', chargeFeeBy: '', isInBps: false, feeReceiver: '' };
+    return route.fulfill({ json: { code: 0, data: { routerAddress: SW.KYBER_ROUTER, routeSummary: { tokenIn: tin, tokenOut: tout, amountIn: String(ain), amountOut: String(aout), amountInUsd: '1', amountOutUsd: '0.999', route: [[{ exchange: 'mock-pool' }]], extraFee } } } });
   }
   const b = JSON.parse(route.request().postData()), s = b.routeSummary;
-  const data = '0xdeadbeef' + word(s.tokenIn) + word(s.tokenOut) + word(BigInt(s.amountIn).toString(16)) + word(BigInt(s.amountOut).toString(16));
+  const fee = s.extraFee?.feeAmount ? (BigInt(s.amountIn) * BigInt(s.extraFee.feeAmount)) / 10000n : 0n;
+  const data = '0xdeadbeef' + word(s.tokenIn) + word(s.tokenOut) + word(BigInt(s.amountIn).toString(16)) + word(BigInt(s.amountOut).toString(16)) + word(fee.toString(16));
   route.fulfill({ json: { code: 0, data: { amountIn: s.amountIn, amountOut: s.amountOut, routerAddress: SW.KYBER_ROUTER, data, transactionValue: s.tokenIn === NATIVE_E ? s.amountIn : '0', gas: '180000' } } });
 });
+await ctx.route('https://static.datapi.jup.ag/**', (r) => r.fulfill({ contentType: 'image/png', body: PNG }));
 // an NFT's metadata and picture, and a test website
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DwHwyBNAMDA8N/BgB1fwX7WVhGQgAAAABJRU5ErkJggg==', 'base64');
 await ctx.route('https://nft.test/**', (r) => (r.request().url().endsWith('.json') ? r.fulfill({ json: { name: 'Void #1', image: 'https://nft.test/1.png' } }) : r.fulfill({ contentType: 'image/png', body: PNG })));
@@ -592,7 +613,9 @@ await click('[data-go="log"]'); await page.waitForTimeout(200); await shot('log-
 // ---- swaps (mainnet) ----
 const toHome = async () => { await click('[data-go="home"]'); await page.waitForSelector('text=REAL MONEY · UNAUDITED'); await page.waitForTimeout(1200); };
 await toHome();
-await click('nav [data-go="market"]'); await page.waitForSelector('text=MOST TRADED'); await page.waitForSelector('[data-act="open"]', { timeout: 15000 }); await page.waitForTimeout(300); await shot('market');
+await click('nav [data-go="market"]'); await page.waitForSelector('text=MOST TRADED'); await page.waitForSelector('[data-act="open"]', { timeout: 15000 }); await page.waitForTimeout(400);
+if ((await page.locator('.li .coin img').count()) < 10) fail('market list without coin pictures');
+ await page.waitForTimeout(300); await shot('market');
 await page.fill('#q', 'bonk'); await page.press('#q', 'Enter'); await page.waitForSelector('[data-act="open"]'); await click('[data-act="open"]');
 await page.waitForSelector('text=verified by jupiter'); for (const want of ['supply is fixed', "can't be frozen", 'deep liquidity']) if (!(await page.locator(`text=${want}`).count())) fail('token page missing ' + want);
 await page.waitForSelector('#chart svg .cb', { timeout: 15000 }); if ((await page.locator('#chart .cb').count()) !== 80) fail('chart should draw 80 candles');
@@ -607,10 +630,11 @@ await click('.quick button >> text=$5');
 if ((await page.inputValue('#amt')) !== '0.05') fail('quick $5 should fill 0.05 SOL, got ' + (await page.inputValue('#amt')));
 await page.fill('#amt', '0.1'); await shot('swap');
 await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await page.waitForTimeout(300); await shot('swap-review-sol');
-for (const want of ['jupiter program only', '≈ 10 USDC', '$10.00 out · under $100.00 limit']) if (!(await page.locator(`text=${want}`).count())) fail('swap review missing: ' + want);
+for (const want of ['jupiter program only', '≈ 9.95 USDC', 'void fee 0.5% · 0.05 USDC']) if (!(await page.locator(`text=${want}`).count())) fail('swap review missing: ' + want);
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
-if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 10_000_000n) fail('jupiter swap: USDC not received');
-step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arrived)');
+if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 9_950_000n) fail('jupiter swap: USDC not received');
+if (tokAmount('main', S.ataOf(FEE.sol, USDC.main)) !== 50_000n) fail('jupiter swap: 0.5% fee did not reach the fee wallet');
+step('swap SOL → USDC via jupiter: checked, simulated, executed (9.95 USDC arrived, 0.05 USDC fee to the fee wallet)');
 // a token bought somewhere the wallet never saw (another app, or an older version), on a node that refuses token lists
 {
   const vm = svm.main, ata = S.ataOf(me.sol, NVDA);
@@ -620,7 +644,9 @@ step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arriv
   freeNode.refuseList = true; freeNode.recent = [{ sig: 'nvdaBuy', owner: me.sol, mint: NVDA, decimals: 8 }];
   await toHome(); await page.waitForSelector('text=NVDAx', { timeout: 20000 }); await shot('home-found-token');
   if (!(await page.locator('text=0.537').count())) fail('found token shows the wrong amount');
-  step('free node refuses token lists: NVDAx bought elsewhere found from recent transactions, named by jupiter, 0.537 shown');
+  await page.waitForSelector('.li:has-text("NVDAx") .coin img', { timeout: 10000 }).catch(() => fail('found token has no picture'));
+  if ((await page.locator('.li .coin img').count()) < 4) fail('built-in coin pictures missing on home');
+  step('free node refuses token lists: NVDAx bought elsewhere found from recent transactions, named by jupiter, 0.537 shown with its picture');
   freeNode.refuseList = false;
 }
 await toHome();
@@ -628,23 +654,25 @@ await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await c
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await shot('swap-review-eth');
 if (!(await page.locator('text=kyberswap router').count())) fail('router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
-if (eth.main.tok[ERC_USDC.main]?.[me.eth0] !== 30_000_000n) fail('kyber swap: USDC not received');
-step('swap ETH → USDC via kyberswap (30 USDC arrived)');
+if (eth.main.tok[ERC_USDC.main]?.[me.eth0] !== 29_850_000n) fail('kyber swap: USDC not received');
+if (eth.main.bal[FEE.evm.toLowerCase()] !== 5n * 10n ** 13n) fail('kyber swap: 0.5% fee did not reach the fee address');
+step('swap ETH → USDC via kyberswap (29.85 USDC arrived, 0.00005 ETH fee to the fee address)');
 await toHome();
 await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="eth"]'); await page.waitForSelector('text=kyberswap');
 await page.selectOption('#sf', 'erc20:' + ERC_USDC.main); await page.waitForTimeout(200);
 await page.fill('#amt', '5'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW');
 if (!(await page.locator('text=approves exactly 5 USDC, not unlimited').count())) fail('no exact approval');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
-if (eth.main.tok[ERC_USDC.main][me.eth0] !== 25_000_000n || eth.main.allow[ERC_USDC.main][me.eth0][ROUTER] !== 0n) fail('usdc → eth swap wrong');
+if (eth.main.tok[ERC_USDC.main][me.eth0] !== 24_850_000n || eth.main.tok[ERC_USDC.main][FEE.evm.toLowerCase()] !== 25_000n || eth.main.allow[ERC_USDC.main][me.eth0][ROUTER] !== 0n) fail('usdc → eth swap wrong');
 step('swap USDC → ETH: exact approval, then swap (allowance back to 0)');
 await toHome();
 await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="base"]'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await page.waitForTimeout(300); await shot('swap-review-base');
 if (!(await page.locator('text=kyberswap router').count())) fail('base router not checked');
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
-if (evm.base.main.tok[BASE_USDC.main]?.[me.eth0] !== 30_000_000n || seen.eth.at(-1).chain !== 'base') fail('base swap: USDC not received on Base');
-step('swap ETH → USDC on Base via kyberswap (30 USDC arrived on Base)');
+if (evm.base.main.tok[BASE_USDC.main]?.[me.eth0] !== 29_850_000n || seen.eth.at(-1).chain !== 'base') fail('base swap: USDC not received on Base');
+step('swap ETH → USDC on Base via kyberswap (29.85 USDC arrived on Base)');
+if (!feeSeen.jup || feeSeen.kyber < 3) fail('fee not asked on every swap: ' + JSON.stringify(feeSeen));
 
 // ---- send limit off + quick amounts on send ----
 await toHome();

@@ -342,3 +342,10 @@ body.anim .cbar.wrap button{animation:vIn .35s cubic-bezier(.2,.8,.2,1) both;ani
 body.anim .sheet-i:hover .ni-s1,body.anim .nav button.on .ni-s1{animation:niSwap 1.2s ease-in-out infinite}
 body.anim .sheet-i:hover .ni-s2,body.anim .nav button.on .ni-s2{animation:niSwap 1.2s ease-in-out infinite reverse}
 @keyframes niSwap{50%{transform:translateX(2px)}}
+/* round coin pictures: a letter underneath, the picture over it */
+.coin{position:relative;flex:none;display:inline-grid;place-items:center;border-radius:50%;overflow:hidden;background:#111;border:1px solid var(--line);vertical-align:middle;line-height:1}
+.coin i{font-style:normal;color:var(--mut);font-family:var(--mono)}
+.coin img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%}
+body.anim .coin img{animation:coinIn .35s ease-out both}
+@keyframes coinIn{from{opacity:0;transform:scale(.6) rotate(-40deg)}to{opacity:1;transform:none}}
+.btnrow:hover .coin{border-color:var(--red);box-shadow:0 0 8px rgba(255,51,68,.35)}
