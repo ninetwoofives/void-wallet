@@ -2,7 +2,7 @@
 export const NETS = {
   test: {
     label: 'TESTNET',
-    sol: { rpc: 'https://api.devnet.solana.com', genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', name: 'devnet', tx: (id) => `https://explorer.solana.com/tx/${id}?cluster=devnet` },
+    sol: { vault: '', rpc: 'https://api.devnet.solana.com', genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', name: 'devnet', tx: (id) => `https://explorer.solana.com/tx/${id}?cluster=devnet` },
     eth: { rpc: 'https://ethereum-sepolia-rpc.publicnode.com', chainId: 11155111n, name: 'sepolia', tx: (id) => `https://sepolia.etherscan.io/tx/${id}` },
     btc: { api: 'https://mempool.space/signet/api', name: 'signet', tx: (id) => `https://mempool.space/signet/tx/${id}` },
     base: { rpc: 'https://base-sepolia-rpc.publicnode.com', chainId: 84532n, name: 'base sepolia', opStack: true, tx: (id) => `https://sepolia.basescan.org/tx/${id}` },
@@ -14,7 +14,7 @@ export const NETS = {
   },
   main: {
     label: 'MAINNET',
-    sol: { rpc: 'https://api.mainnet-beta.solana.com', genesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', name: 'solana', tx: (id) => `https://explorer.solana.com/tx/${id}` },
+    sol: { vault: '', rpc: 'https://solana-rpc.publicnode.com', genesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', name: 'solana', tx: (id) => `https://explorer.solana.com/tx/${id}` },
     eth: { rpc: 'https://ethereum-rpc.publicnode.com', chainId: 1n, name: 'ethereum', kyber: 'ethereum', tx: (id) => `https://etherscan.io/tx/${id}` },
     btc: { api: 'https://mempool.space/api', name: 'bitcoin', tx: (id) => `https://mempool.space/tx/${id}` },
     base: { rpc: 'https://base-rpc.publicnode.com', chainId: 8453n, name: 'base', opStack: true, kyber: 'base', tx: (id) => `https://basescan.org/tx/${id}` },

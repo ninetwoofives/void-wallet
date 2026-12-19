@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.10.2)
+# Void Wallet (v0.11.0)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -31,7 +31,7 @@ Robinhood Chain, Arc, Ink), with post-quantum keys, a quantum vault for Solana a
 
 To turn on mainnet, go to **SET → network**, tick the box, then hold the button. Each network keeps its own log, address book and tokens.
 
-The public Solana mainnet node is slow and rate-limited. For daily use, paste your own RPC URL (Helius, QuickNode, Triton…) under **SET → own node**.
+Solana's own public mainnet node refuses browser extensions, so Void uses PublicNode's free Solana node (`solana-rpc.publicnode.com`) by default. It won't list token accounts, so Void reads the token accounts of known tokens (and any you've held) directly; a token it has never seen won't show until you add your own node. For daily use, paste your own RPC URL (Helius, QuickNode, Triton…) under **SET → own node**.
 The wallet checks the genesis hash or chain id before it uses that node.
 
 ## What it does
@@ -67,10 +67,12 @@ The wallet checks the genesis hash or chain id before it uses that node.
 - **Not audited.** Treat mainnet as a beta.
 - No chain accepts post-quantum signatures for normal accounts yet. The PQ keys and proof are ready for when one does.
 - A Solana address *is* its public key, so the shield can't hide it. Use the quantum vault for SOL you hold.
-- The vault program is unaudited and must be deployed once per network (devnet first). Whoever holds its upgrade key could replace it, so make it final only after an audit. Vault actions need the regular SOL account to pay a tiny fee, so 0.01 SOL stays outside. Tokens leave the vault in two transactions (sign, then release with TransferChecked), so Token-2022 tokens with transfer fees work; tokens with transfer hooks don't yet. Losing both the phrase and the recovery code loses the vault.
+- The vault program is unaudited and must be deployed once per network (devnet first) with `bash program/deploy.sh devnet`; put the printed address in `src/net.js` (`sol.vault`) so users never see a setup step. Whoever holds its upgrade key could replace it, so make it final only after an audit. Vault actions need the regular SOL account to pay a tiny fee, so 0.01 SOL stays outside. Tokens leave the vault in two transactions (sign, then release with TransferChecked), so Token-2022 tokens with transfer fees work; tokens with transfer hooks don't yet. Losing both the phrase and the recovery code loses the vault.
 - Ethereum moves leave a few cents of ETH behind on the old key, because gas has to be reserved at the worst-case price.
 - Prices (mainnet) come from Pyth's price feed accounts on Solana, read through your own Solana node, so no price company sees you. Solana tokens without a fresh Pyth feed (BONK, for one) fall back to Jupiter's price API. DAI has no fresh Pyth feed on Solana, so its price is read from Chainlink's DAI / USD feed on Ethereum (`0xAed0c384…1ee9`), through your own Ethereum node, and used only if it updated in the last 3 hours. BNB's Pyth account on Solana is months stale too, so BNB uses Chainlink's BNB / USD feed on Ethereum (`0x14e613AC…540A`) the same way. HYPE has neither, so it is priced from a 1 HYPE → USDC quote on HyperEVM's own pools (KyberSwap), used only if the quote moves the price under 2%. If there's no price, a mainnet send is blocked rather than sent unchecked.
 - Swaps use outside services (Jupiter, KyberSwap) to find routes; they see your address and the swap. Jupiter's keyless host is free but rate-limited; a free key from developers.jup.ag goes in SET → swap settings.
+- Charts on TRADE come from GeckoTerminal (free, no key): candles from the token's busiest pool against SOL, USDC or USDT. Pools against anything else are ignored, because anyone can make a pool with a fake liquidity figure. Charts are display only; no amount you sign comes from them. GeckoTerminal sees which token you look at.
+- Solana closed the devnet RPC faucet, so [ GET TEST SOL ] copies your address and opens https://faucet.solana.com.
 - No cross-chain swaps on purpose: they need bridges, the most-hacked part of crypto (the swap screen explains this to users).
 - Not built yet: Bitcoin connections to websites, ERC-1155 NFTs, sending programmable or compressed Solana NFTs.
 

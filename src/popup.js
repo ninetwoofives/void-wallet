@@ -3,6 +3,7 @@ import * as C from './core.js';
 import * as S from './sol.js';
 import * as E from './eth.js';
 import * as Bt from './btc.js';
+import * as CH from './chart.js';
 import { NETS, NATIVE, KNOWN_SPL, KNOWN_ERC20, LIMITS, EVM, ARC_USDC_ERC20 } from './net.js';
 import * as PY from './pyth.js';
 import * as CL from './chainlink.js';
@@ -18,7 +19,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.10.2';
+const VERSION = '0.11.0';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -179,11 +180,32 @@ function decodeText(el) {
   requestAnimationFrame(tick);
 }
 const top = (back, label, size = 28, backArg) => `<div class="top"><button type="button" class="lnk" data-go="${back}"${backArg != null ? ` data-arg="${esc(backArg)}"` : ''} aria-label="Back">[ &lt; ]</button><span class="sm">${label}</span>${size ? hole('idle', size) : '<span style="width:28px"></span>'}</div>`;
-const nav = (on) => `<nav class="nav">${[['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['nfts', 'NFTS'], ['burn', 'BURN'], ['log', 'LOG'], ['settings', 'SET']].map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
+// bottom bar: four main tabs and MORE, which slides up a sheet with the rest. Icons are 20px line art.
+const NAV_ICON = {
+  home: '<circle cx="10" cy="10" r="3.2"/><ellipse class="ni-ring" cx="10" cy="10" rx="8" ry="3.4"/>',
+  qvault: '<rect x="2.5" y="3" width="15" height="14" rx="1.5"/><g class="ni-dial"><circle cx="10" cy="10" r="3.6"/><path d="M10 6.4v2M10 11.6v2M6.4 10h2M11.6 10h2"/></g>',
+  market: '<g class="ni-c1"><path d="M6 3v14"/><rect x="4" y="6" width="4" height="7"/></g><g class="ni-c2"><path d="M14 2.5v12"/><rect x="12" y="4.5" width="4" height="6"/></g>',
+  log: '<path class="ni-l1" d="M3 5h14"/><path class="ni-l2" d="M3 10h14"/><path class="ni-l3" d="M3 15h9"/>',
+  more: '<circle cx="4" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="16" cy="10" r="1.4"/>',
+  nfts: '<rect x="3" y="3" width="14" height="14" rx="1.5"/><path d="M3 14l4.5-4.5 3.5 3.5 2-2 4 4"/><circle cx="13" cy="7" r="1.4"/>',
+  burn: '<path class="ni-flame" d="M10 2.5c1 3.5 5 5 5 9.2A5 5 0 0 1 5 11.7c0-2.4 1.5-3.4 2.3-5 .5 1.6 1.4 2.4 2.2 2.6C9.3 6.8 9.3 4.6 10 2.5z"/>',
+  settings: '<path d="M3 6h9M15 6h2M3 14h2M8 14h9"/><circle class="ni-k1" cx="13.5" cy="6" r="1.8"/><circle class="ni-k2" cx="6.5" cy="14" r="1.8"/>',
+};
+const ni = (k) => `<svg class="ni ni-${k}" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">${NAV_ICON[k]}</svg>`;
+const NAV_MAIN = [['home', 'HOME'], ['qvault', 'VAULT'], ['market', 'TRADE'], ['log', 'LOG']];
+const NAV_MORE = [['nfts', 'NFTS', 'collectibles you hold'], ['burn', 'BURN', 'destroy coins, tokens & nfts'], ['settings', 'SETTINGS', 'network, nodes, limits, look']];
+let navWas = null; // the tab lit last time, so the light can slide from there
+const nav = (on) => {
+  const inMore = NAV_MORE.some(([k]) => k === on), idx = inMore ? 4 : NAV_MAIN.findIndex(([k]) => k === on), from = navWas ?? idx;
+  navWas = idx;
+  return `<nav class="nav" style="--i:${idx < 0 ? -1 : idx};--from:${from < 0 ? idx : from}"><span class="nav-lit" aria-hidden="true"></span>${NAV_MAIN.map(([k, t]) => `<button type="button" data-go="${k}" class="${on === k ? 'on' : ''}">${ni(k)}<span>${t}</span></button>`).join('')}<button type="button" data-more="1" class="${inMore ? 'on' : ''}" aria-expanded="false">${ni('more')}<span>${inMore ? NAV_MORE.find(([k]) => k === on)[1] : 'MORE'}</span></button></nav>
+  <div class="sheet" aria-hidden="true"><div class="sheet-bg" data-more="0"></div><div class="sheet-in">${NAV_MORE.map(([k, t, d], i) => `<button type="button" data-go="${k}" class="sheet-i ${on === k ? 'on' : ''}" style="--d:${i}">${ni(k)}<span><b>${t}</b><small>${d}</small></span><i>&gt;</i></button>`).join('')}</div></div>`;
+};
 const err = (id = 'err') => `<div class="err" id="${id}" role="alert"></div>`;
 const setErr = (msg, id = 'err') => { const e = document.getElementById(id); if (e) e.textContent = msg || ''; };
 
 function go(name, a) {
+  if (name !== screen) document.body.classList.remove('more'); // a background redraw of the same screen keeps MORE open
   if (!['welcome', 'why', 'pw', 'forge', 'phrase', 'confirm', 'import', 'sealing', 'lock', 'forgot', 'lab'].includes(name) && !W) name = vault ? 'lock' : 'welcome';
   screen = name; arg = a;
   window.scrollTo(0, 0);
@@ -479,7 +501,10 @@ const SCREENS = {
       const [t, red] = tag(a);
       const amt = hideBal ? '•••' : a.balance == null ? (B.err?.[a.chain] ? '—' : '…') : fmtA(a, a.balance);
       return `<button type="button" class="li btnrow" data-go="send" data-arg="${esc(a.id)}" style="min-height:42px"><span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v ${red ? 'red' : ''}">${esc(t)}</span><span style="font-size:13px">${amt}</span></button>`;
-    }).join('');
+    }).join('') + (() => {
+      const hidden = EVM.filter((c) => c !== 'eth' && !B.assets.some((a) => a.chain === c));
+      return hidden.length ? `<button type="button" class="li btnrow evmmore" data-go="receive" data-arg="eth"><span class="k">${ci('evm')}+${hidden.length}</span><span class="v mut">${hidden.map((c) => N()[c].name.replace(/ (sepolia|testnet|chain)$/, '')).join(' · ')}</span><span class="mut xs">same 0x &gt;</span></button>` : '';
+    })();
     render(`<div class="scr" style="padding-bottom:10px">
       <div class="top"><span class="mini brand">${logoSvg({ size: 22, spin: true })}VOID <i>//</i> <span class="xs ${isMain() ? 'red' : 'mut'}" style="letter-spacing:2px;font-weight:400">${isMain() ? 'MAIN' : 'TEST'}</span></span><span style="display:flex;gap:14px"><button type="button" class="lnk ${ex.score < 100 ? 'red' : ''}" data-go="shield">[${ex.score}]</button><button type="button" class="lnk" data-act="lockNow">[ lock ]</button></span></div>
       <div style="margin-top:0">${hole(mode, 104)}</div>
@@ -491,7 +516,7 @@ const SCREENS = {
       <div class="list" style="margin-top:4px">${rows}</div>
       ${ex.fixes.length ? `<button type="button" class="lnk red xs" data-go="shield" style="display:flex;justify-content:space-between;margin-top:10px"><span>! ${ex.fixes.length} exposed key${ex.fixes.length > 1 ? 's' : ''}</span><span>[ fix ]</span></button>` : ''}
       ${sealExcess() > 0n ? `<button type="button" class="lnk xs" data-act="seal" style="display:flex;justify-content:space-between;margin-top:8px"><span>&gt; ${sol9(sealExcess(), 3)} SOL over your ${esc(sealTxt())}</span><span class="red">[ seal it ]</span></button>` : ''}
-      ${B.err?.any ? `<button type="button" class="lnk red xs" data-act="refresh" style="display:flex;justify-content:space-between;margin-top:8px"><span>! ${esc(B.err.what)} unreachable</span><span>[ retry ]</span></button>` : ''}
+      ${B.err?.any ? `<button type="button" class="lnk red xs" data-act="refresh" style="display:flex;justify-content:space-between;margin-top:8px"><span>! ${B.err.refused ? 'solana node refuses wallets · SET → own node' : esc(B.err.what) + ' unreachable'}</span><span>[ retry ]</span></button>` : ''}
       <div class="grow"></div>
       <div class="row3" style="margin-top:12px"><button type="button" class="btn" data-go="send">[ SEND ]</button><button type="button" class="btn" data-go="receive">[ RECV ]</button><button type="button" class="btn" data-go="shield">[ SHIELD ]</button></div>
     </div>${nav('home')}`, {
@@ -505,17 +530,23 @@ const SCREENS = {
 
   receive(c = 'sol') {
     if (c === 'vault') return SCREENS.recvVault();
+    let pick = null;
+    if (c.startsWith('eth:')) { pick = EVM.includes(c.slice(4)) ? c.slice(4) : null; c = 'eth'; }
     const addr = addrOf(c);
     const qr = qrcode(0, 'M'); qr.addData(addr); qr.make();
     const ex = exposure();
-    const note = { sol: 'tokens (USDC…) use this address too.', eth: 'one address for every 0x chain: ethereum, base, bnb, hyperevm, robinhood, arc, ink. tokens too.', btc: 'a new address each time keeps your key hidden.' }[c];
+    const note = { sol: 'solana only. tokens (USDC, BONK…) use this address too.', eth: 'one 0x address for all of these. tokens too.', btc: 'bitcoin only. a new address each time keeps your key hidden.' }[c];
+    const OWNER = { base: 'coinbase', bnb: 'binance', hood: 'robinhood', arc: 'circle', ink: 'kraken', hype: 'hyperliquid' };
+    const works = c === 'eth' ? `<div class="nets">${EVM.map((k, i) => `<button type="button" data-go="receive" data-arg="eth:${k}" class="${pick === k ? 'on' : ''}" style="--d:${i}">${esc(EVM_NAMES()[i])}</button>`).join('')}</div>
+      <p class="xs" style="margin:6px 0 0;text-align:center;min-height:15px">${pick ? `<span class="red">receiving on ${esc(N()[pick].name)}</span><span class="mut">${OWNER[pick] ? ' · ' + OWNER[pick] + "'s network" : ''}. ask the sender to pick this network.</span>` : '<span class="mut">tap a network to check it. the address is the same on all.</span>'}</p>` : '';
     render(`<div class="scr">
       ${top('home', 'RECEIVE · ' + N().label)}
       ${recvTabs(c)}
-      <div class="qr" style="margin-top:16px">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
-      <div class="addr" style="margin-top:12px" id="addr">${esc(addr)}</div>
+      <div class="qr qr-in" style="margin-top:14px">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
+      <div class="addr" style="margin-top:12px" id="addr" data-dec>${esc(addr)}</div>
+      ${works}
       <div class="row2" style="margin-top:10px"><button type="button" class="btn small" data-act="copy">[ COPY ]</button>
-      ${c === 'sol' && !isMain() ? `<button type="button" class="btn small" data-act="air">[ AIRDROP 1 ]</button>`
+      ${c === 'sol' && !isMain() ? `<button type="button" class="btn small" data-act="air">[ GET TEST SOL ]</button>`
         : c === 'eth' ? `<button type="button" class="btn small" data-act="fresh" ${ex.ethExposed && !ex.evmFunds ? '' : 'disabled'}>[ NEW ADDRESS ]</button>`
         : `<button type="button" class="btn small" disabled>[ ${N()[c].name.toUpperCase()} ]</button>`}</div>
       ${err()}
@@ -525,7 +556,11 @@ const SCREENS = {
       async air() {
         setHole('jet'); setErr('');
         try { const sig = await R.sol().airdrop(W.sol, 1_000_000_000n); addLog({ kind: 'airdrop', chain: 'sol', amount: '1', sym: 'SOL', id: sig }); toast('airdrop asked · ~30s'); B.at = null; }
-        catch (e) { setHole('glitch'); setErr('faucet said no: ' + e.message.slice(0, 80)); }
+        catch { // solana closed the rpc faucet: the web faucet takes the address instead
+          await navigator.clipboard.writeText(addr).catch(() => {});
+          toast('address copied · paste it on the faucet');
+          if (globalThis.chrome?.tabs) chrome.tabs.create({ url: 'https://faucet.solana.com' }); else window.open('https://faucet.solana.com', '_blank', 'noopener');
+        }
       },
       async fresh() { await useFreshEth(); go('receive', 'eth'); },
     });
@@ -534,8 +569,8 @@ const SCREENS = {
   recvVault() {
     const addr = qvAddr();
     const body = addr ? (() => { const qr = qrcode(0, 'M'); qr.addData(addr); qr.make(); return `
-      <div class="qr" style="margin-top:16px">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
-      <div class="addr" style="margin-top:12px">${esc(addr)}</div>
+      <div class="qr qr-in" style="margin-top:14px">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
+      <div class="addr" style="margin-top:12px" data-dec>${esc(addr)}</div>
       <div class="row2" style="margin-top:10px"><button type="button" class="btn small" data-act="copy">[ COPY ]</button><button type="button" class="btn small" data-go="qvault">[ OPEN VAULT ]</button></div>
       <p class="xs mut" style="margin:auto 0 0;text-align:center">SOL sent here lands behind your quantum-safe key. solana only. some wallets won't send tokens to a vault address: send SOL, or deposit tokens from void.</p>`; })()
       : `<p class="xs mut" style="margin:30px 0 0;text-align:center">no vault yet. build one and people can pay straight into it.</p><div class="grow"></div><button type="button" class="btn" data-go="qvault">[ GO TO VAULT ]</button>`;
@@ -549,10 +584,12 @@ const SCREENS = {
     const keep = { to: $('#to')?.value || '', amt: '' };
     const ph = isEvm(a.chain) ? '0x…' : { sol: 'solana address', btc: isMain() ? 'bc1…' : 'tb1…' }[a.chain];
     let max = false;
+    const firstOf = (g) => (B.assets.find((x) => groupOf(x) === g && x.balance > 0n) || B.assets.find((x) => groupOf(x) === g))?.id;
     render(`<form class="scr" data-form="send" autocomplete="off">
       ${top('home', 'SEND · ' + N().label)}
-      <label class="f" for="as">ASSET</label>
-      <select class="in" id="as">${B.assets.map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.sym)} · ${N()[x.chain].name}${x.kind !== 'native' ? ' token' : ''}</option>`).join('')}</select>
+      ${chainBar('send', GROUPS, groupOf(a))}
+      <label class="f" for="as" style="display:flex;justify-content:space-between"><span>ASSET</span><span class="chainon">on ${esc(N()[a.chain].name)}</span></label>
+      <select class="in" id="as">${B.assets.filter((x) => groupOf(x) === groupOf(a)).map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.sym)} · ${N()[x.chain].name}${x.kind !== 'native' ? ' token' : ''}</option>`).join('')}</select>
       <label class="f" for="to">TO</label><input class="in" id="to" spellcheck="false" placeholder="${ph}" value="${esc(keep.to)}" autofocus>
       <label class="f" for="amt" style="display:flex;justify-content:space-between"><span>AMOUNT · ${esc(a.sym)}</span><button type="button" class="lnk" data-act="max">bal ${a.balance == null ? '…' : fmtA(a, a.balance)} [ max ]</button></label>
       <input class="in" id="amt" inputmode="decimal" placeholder="0.0">
@@ -567,6 +604,7 @@ const SCREENS = {
         if (a.balance == null) return;
         max = true; $('#amt').value = fmtA(a, a.balance, a.decimals); showUsd();
       },
+      chain(b) { const id = firstOf(b.dataset.c); if (id && id !== a.id) go('send', id); },
       quick(b) { max = false; $('#amt').value = fmtA(a, quickUnits(a, +b.dataset.v), a.decimals); showUsd(); },
       async submit() {
         setErr('');
@@ -625,8 +663,9 @@ const SCREENS = {
     let max = false;
     render(`<form class="scr" data-form="burn" autocomplete="off">
       ${top('burn', 'BURN · ' + N().label)}
-      <label class="f" for="as">ASSET</label>
-      <select class="in" id="as">${(list.length ? list : [a]).map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.sym)} · ${N()[x.chain].name}${x.kind !== 'native' ? ' token' : ''}</option>`).join('')}</select>
+      ${chainBar('burn', GROUPS.filter(([g]) => g === groupOf(a) || list.some((x) => groupOf(x) === g)), groupOf(a))}
+      <label class="f" for="as" style="display:flex;justify-content:space-between"><span>ASSET</span><span class="chainon">on ${esc(N()[a.chain].name)}</span></label>
+      <select class="in" id="as">${(list.length ? list : [a]).filter((x) => groupOf(x) === groupOf(a)).map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.sym)} · ${N()[x.chain].name}${x.kind !== 'native' ? ' token' : ''}</option>`).join('')}</select>
       <label class="f" for="amt" style="display:flex;justify-content:space-between"><span>AMOUNT · ${esc(a.sym)}</span><button type="button" class="lnk" data-act="max">bal ${a.balance == null ? '…' : fmtA(a, a.balance)} [ all ]</button></label>
       <input class="in" id="amt" inputmode="decimal" placeholder="0.0" autofocus>
       <div class="burnto"><span class="xs mut">GOES TO</span><span>${esc(where[0])}</span><span class="xs mut">${esc(where[1])}</span></div>
@@ -635,6 +674,7 @@ const SCREENS = {
       <p class="xs red" style="margin:0 0 8px">burned is gone. nobody can bring it back.</p>
       <button class="btn">[ REVIEW BURN ]</button>
     </form>`, {
+      chain(b) { const x = list.find((y) => groupOf(y) === b.dataset.c); if (x && x.id !== a.id) go('burncoin', x.id); },
       max() { if (a.balance == null) return; max = true; $('#amt').value = fmtA(a, a.balance, a.decimals); },
       async submit() {
         setErr('');
@@ -1006,6 +1046,8 @@ async function prices() {
   return px;
 }
 const JUP_PRICE = 'https://lite-api.jup.ag/price/v3?ids=';
+// the tokens to read directly when a node won't list token accounts: the known ones and any this wallet has shown
+const splMints = () => [...Object.entries(KNOWN_SPL[net()]).map(([mint, k]) => ({ mint, decimals: k.decimals })), ...(B.assets || []).filter((a) => a.kind === 'spl').map((a) => ({ mint: a.mint, decimals: a.decimals }))];
 
 async function refresh(force) {
   if (!W || (B.loading && !force)) return;
@@ -1014,7 +1056,7 @@ async function refresh(force) {
   const s = R.sol(), b = R.btc();
   const btcFresh = B.btc && B.btcAt && Date.now() - B.btcAt < 60000 && !force;
   const jobs = {
-    sol: s.balance(W.sol), spl: s.tokens(W.sol),
+    sol: s.balance(W.sol), spl: s.tokens(W.sol, splMints()),
     btc: btcFresh ? Promise.resolve(B.btc) : Bt.scan(W.seed, n, b),
     px: n === 'main' ? prices() : Promise.resolve(null),
   };
@@ -1037,10 +1079,11 @@ async function refresh(force) {
   // ETH always shows; Base, BNB and HYPE show once they hold something
   const evmNatives = EVM.map((c) => ({ id: c, chain: c, kind: 'native', ...NATIVE[c], balance: val(c) ?? old(c) })).filter((a) => a.chain === 'eth' || a.balance > 0n);
   const nonces = EVM.map((c) => val(c + ':nonce')).filter((x) => x != null);
+  const refused = [r.sol, r.px].some((x) => x.status === 'rejected' && x.reason?.status === 403);
   const fails = [['solana', r.sol], ...EVM.map((c) => [NETS[n][c].name, r[c]]), ['bitcoin', r.btc], ['prices', r.px]].filter(([, x]) => x.status === 'rejected').map(([k]) => k);
   B = {
     loading: false, at: Date.now(),
-    err: { any: fails.length > 0, what: fails.join(', '), sol: r.sol.status === 'rejected', btc: r.btc.status === 'rejected', ...Object.fromEntries(EVM.map((c) => [c, r[c].status === 'rejected'])) },
+    err: { any: fails.length > 0, what: fails.join(', '), refused, sol: r.sol.status === 'rejected', btc: r.btc.status === 'rejected', ...Object.fromEntries(EVM.map((c) => [c, r[c].status === 'rejected'])) },
     assets: [
       { id: 'sol', chain: 'sol', kind: 'native', ...NATIVE.sol, balance: val('sol') ?? old('sol') },
       evmNatives[0],
@@ -1433,7 +1476,7 @@ const deltaHtml = (rows) => (rows.length
 // Simulates transactions against the node and reports what they do to this wallet's SOL and token balances.
 async function solPreview(txs) {
   const r = R.sol(), n = net();
-  const toks = await r.tokens(W.sol).catch(() => []);
+  const toks = await r.tokens(W.sol, splMints()).catch(() => []);
   const watch = new Map([[W.sol, { kind: 'sol' }]]);
   for (const t of toks) watch.set(t.account, { kind: 'tok', mint: t.mint, decimals: t.decimals });
   for (const [m, k] of Object.entries(KNOWN_SPL[n])) { const a = S.ataOf(W.sol, m); if (!watch.has(a)) watch.set(a, { kind: 'tok', mint: m, decimals: k.decimals }); }
@@ -1621,6 +1664,39 @@ const APPROVE = {
 
 // ---------- market ----------
 let MK = { key: '', at: 0, list: [] };
+// ---------- price chart on a token's TRADE page ----------
+const chartPref = () => ({ tf: '1H', mode: 'candle', ...(settings.chart || {}) });
+let chartReq = 0;
+async function drawChart(mint) {
+  const box = $('#chart'), read = $('#cread');
+  if (!box) return;
+  const { tf, mode } = chartPref(), my = ++chartReq;
+  if (!box.querySelector('svg')) box.innerHTML = '<p class="xs mut">loading chart…</p>';
+  box.classList.add('busy');
+  let list;
+  try { list = await CH.candles(mint, tf); }
+  catch (e) { if (my === chartReq && $('#chart') === box) { box.classList.remove('busy'); box.innerHTML = `<p class="xs red">! ${esc(e.message.slice(0, 60))}</p>`; read.innerHTML = '&nbsp;'; } return; }
+  if (my !== chartReq || $('#chart') !== box) return; // another timeframe was picked, or the screen changed
+  const w = Math.max(240, Math.round(box.clientWidth || 316)), h = 170;
+  box.classList.remove('busy');
+  box.innerHTML = CH.chartSvg(list, mode, w, h);
+  const first = list[0], last = list[list.length - 1], ch = (last.c - first.o) / first.o * 100;
+  const idle = `<span>${tf} · ${list.length} candles</span><span class="${ch < 0 ? 'red' : ''}">${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%</span>`;
+  read.innerHTML = idle;
+  const L = CH.layout(list, w, h), svg = box.querySelector('svg'), cx = svg.querySelector('.cx');
+  const when = (ms) => new Date(ms).toLocaleString('en-US', tf === '1D' ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const at = (ev) => {
+    const r = svg.getBoundingClientRect(), i = CH.candleAt(list, w, (ev.clientX - r.left) / r.width), c = list[i];
+    const x = L.x(i).toFixed(1), y = Math.max(0, Math.min(h, ((ev.clientY - r.top) / r.height) * h)).toFixed(1);
+    cx.style.display = '';
+    cx.querySelector('.cxv').setAttribute('x1', x); cx.querySelector('.cxv').setAttribute('x2', x);
+    cx.querySelector('.cxh').setAttribute('y1', y); cx.querySelector('.cxh').setAttribute('y2', y);
+    read.innerHTML = `<span>${when(c.t)}</span><span>O ${CH.pxShort(c.o)} H ${CH.pxShort(c.h)} L ${CH.pxShort(c.l)} <b class="${c.c < c.o ? 'red' : ''}">C ${CH.pxShort(c.c)}</b></span>`;
+  };
+  svg.addEventListener('pointermove', at);
+  svg.addEventListener('pointerdown', at);
+  svg.addEventListener('pointerleave', () => { cx.style.display = 'none'; read.innerHTML = idle; });
+}
 const pxTxt = (p) => (p == null ? '—' : p >= 1 ? '$' + p.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 }) : p <= 0 ? '$0' : '$' + p.toFixed(Math.min(14, 3 - Math.floor(Math.log10(p)))));
 const pctTxt = (v) => (v == null ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 1) + '%');
 const mktRows = (list) => (list.length ? list.map((x, i) => `<button type="button" class="li btnrow" data-act="open" data-i="${i}" style="min-height:38px"><span class="k" style="font-size:12.5px;width:auto;min-width:62px">${esc(x.sym.slice(0, 10))}</span><span class="v xs ${x.verified ? 'mut' : 'red'}" style="flex:1">${x.verified ? '' : '! '}${esc(x.name.slice(0, 16))}</span><span style="font-size:12px">${pxTxt(x.price)}</span><span class="xs ${x.ch.h24 != null && x.ch.h24 < 0 ? 'red' : ''}" style="width:54px;text-align:right">${pctTxt(x.ch.h24)}</span></button>`).join('')
@@ -1783,7 +1859,8 @@ Object.assign(SCREENS, {
     const opt = (sel) => list.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(x.sym)}${x.unknown ? ' · unknown' : ''}${x.balance > 0n ? ' · ' + fmtA(x, x.balance) : ''}</option>`).join('');
     render(`<form class="scr" data-form="swap" autocomplete="off">
       <div class="top"><span class="mini">SWAP</span><button type="button" class="lnk xs" data-go="market">[ market ]</button><button type="button" class="lnk xs" data-go="swapcfg">[ slippage ${settings.slip / 100}% ]</button></div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:10px"><select class="in" id="sc" aria-label="Chain" style="flex:1">${swapChains().map((k) => `<option value="${k}" ${st.chain === k ? 'selected' : ''}>${k === 'sol' ? 'solana' : N()[k].name}</option>`).join('')}</select><button type="button" class="lnk xs" data-go="xchain" title="why not between chains?">[ ⇄ ? ]</button></div>
+      ${chainBar('swap', swapChains().map((k) => [k, k === 'sol' ? 'SOLANA' : N()[k].name.replace(/ (sepolia|testnet)$/, '').toUpperCase(), '']), st.chain)}
+      <button type="button" class="lnk xs" data-go="xchain" style="align-self:flex-end;margin-top:4px">[ why not between chains? ]</button>
       <label class="f" for="sf" style="display:flex;justify-content:space-between"><span>FROM</span><button type="button" class="lnk" data-act="max">bal ${fmtA(from, from.balance)} [ max ]</button></label>
       <select class="in" id="sf">${opt(st.from)}</select>
       <input class="in" id="amt" inputmode="decimal" placeholder="0.0" value="${esc(st.amt)}" style="margin-top:8px" autofocus>
@@ -1816,7 +1893,6 @@ Object.assign(SCREENS, {
     function bad(m) { setHole('glitch'); setErr(m); }
     function showUsd() { const v = C.parseUnits($('#amt').value, from.decimals); const p = from.cg && pxNow()?.[from.cg]; $('#usdv').textContent = v && p != null ? '≈ ' + usd((Number(v) / 10 ** from.decimals) * p) : ''; }
     $('#sf').addEventListener('change', (e) => go('swap', { ...st, from: e.target.value, amt: $('#amt').value }));
-    $('#sc').addEventListener('change', (e) => go('swap', { chain: e.target.value }));
     $('#stt').addEventListener('change', (e) => { st.to = e.target.value; });
     $('#amt').addEventListener('input', showUsd);
     if (B.at == null && !B.loading) refresh().then(() => { if (screen === 'swap') go('swap', { ...st, to: $('#stt')?.value || st.to, amt: $('#amt')?.value || '' }); });
@@ -1861,6 +1937,12 @@ Object.assign(SCREENS, {
       ${top('market', esc(t.sym.toUpperCase()), 0)}
       <div style="text-align:center;margin-top:10px"><div class="xs mut">${esc(t.name)}${t.verified ? '' : ' · <span class="red">unverified</span>'}</div>
       <div style="font-size:26px;font-weight:500;margin-top:4px">${pxTxt(t.price)}</div></div>
+      <div class="chartbox">
+        <div class="crow"><div class="seg ctf">${Object.keys(CH.TF).map((k) => `<button type="button" data-act="tf" data-tf="${k}" class="${chartPref().tf === k ? 'on' : ''}">${k}</button>`).join('')}</div>
+        <button type="button" class="lnk xs" data-act="cmode" id="cmode">[ ${chartPref().mode === 'line' ? 'LINE' : 'CANDLES'} ]</button></div>
+        <div class="cread xs mut" id="cread">&nbsp;</div>
+        <div class="cwrap" id="chart"><p class="xs mut">loading chart…</p></div>
+      </div>
       <div class="chg">${cells.map(([k, v]) => `<div><span class="xs mut">${k}</span><b class="${v != null && v < 0 ? 'red' : ''}">${pctTxt(v)}</b></div>`).join('')}</div>
       <div class="list" style="margin-top:8px">
         <div class="li"><span class="k">mcap</span><span class="v" style="flex:1;text-align:right">${big(t.mcap)}</span></div>
@@ -1875,9 +1957,12 @@ Object.assign(SCREENS, {
         : '<button type="button" class="btn" data-go="net" style="margin-top:12px">[ TRADING RUNS ON MAINNET ]</button>'}
     </div>`, {
       async copy() { await navigator.clipboard.writeText(t.mint); toast('mint copied'); },
+      async tf(b) { settings.chart = { ...chartPref(), tf: b.dataset.tf }; await local.set('settings', settings); document.querySelectorAll('.ctf button').forEach((x) => x.classList.toggle('on', x === b)); drawChart(t.mint); },
+      async cmode() { settings.chart = { ...chartPref(), mode: chartPref().mode === 'line' ? 'candle' : 'line' }; await local.set('settings', settings); $('#cmode').textContent = `[ ${chartPref().mode === 'line' ? 'LINE' : 'CANDLES'} ]`; drawChart(t.mint); },
       buy() { go('swap', t.mint === SW.WSOL ? { chain: 'sol', from: (B.assets.find((x) => x.sym === 'USDC' && x.chain === 'sol') || {}).id || 'sol', to: 'sol' } : { chain: 'sol', from: 'sol', to: 'spl:' + t.mint, extra }); },
       sell() { go('swap', t.mint === SW.WSOL ? { chain: 'sol', from: 'sol' } : { chain: 'sol', from: 'spl:' + t.mint, to: 'sol', extra }); },
     });
+    drawChart(t.mint);
   },
 
   swapReview(p) {
@@ -2062,7 +2147,8 @@ Object.assign(SCREENS, {
 // key #seq+1. Small amounts leave at once (a daily allowance per asset);
 // bigger ones wait out the time lock and can be cancelled meanwhile.
 let QVS = null; // last scan: { net, prog, at, address, p, rent, assets, prior, mine }
-const qvProgram = () => (settings.vaultProgram?.[net()] || '').trim();
+// the vault program: your own from SET → vault program, else the one built into this release
+const qvProgram = () => (settings.vaultProgram?.[net()] || N().sol.vault || '').trim();
 const qvMaster = () => W._qv || (W._qv = QV.vaultMaster(W.seed));
 const qvSlot = () => net() + ':' + qvProgram();
 const qvAddr = () => M().qvAddr?.[qvSlot()] || '';
@@ -2124,7 +2210,7 @@ async function qvScan(force) {
     const [acct] = await rpc.multi([address]);
     p = QV.parseVault(acct, prog);
     if (p.state === 'active') {
-      assets = vaultAssets(p, await rpc.tokens(address).catch(() => []), rent);
+      assets = vaultAssets(p, await rpc.tokens(address, splMints()).catch(() => []), rent);
       mine = QV.controls(p, qvMaster());
       if (mine) {
         const local = M().qvPending?.[address];
@@ -2187,9 +2273,10 @@ Object.assign(SCREENS, {
       <div style="margin-top:6px">${door(doorState, label, 264, look)}</div>${body}</div>${nav('qvault')}`, { tapDoor, refresh() { QVS = null; go('qvault'); }, ...acts });
     if (!prog) {
       return shell('none', 'NO PROGRAM', `
-        <h1 style="margin-top:16px;text-align:center"><b>&gt;</b> vault not set up</h1>
-        <p class="xs mut" style="text-align:center;margin:6px 0 0">the vault program isn't on ${esc(N().sol.name)} yet. deploy it once, then paste its address.</p>
-        <div class="grow"></div><button type="button" class="btn" data-go="qvcfg">[ SET UP ]</button>`);
+        <h1 style="margin-top:16px;text-align:center"><b>&gt;</b> vault isn't live on ${isMain() ? 'mainnet' : 'testnet'} yet</h1>
+        <p class="xs mut" style="text-align:center;margin:6px 0 0">it's coming in an update. your coins are safe in the wallet meanwhile.</p>
+        <div class="grow"></div><button type="button" class="btn" data-go="qvHow">[ HOW THE VAULT WORKS ]</button>
+        <button type="button" class="lnk xs mut" data-go="qvcfg" style="margin:10px auto 0;display:block">[ advanced: use my own vault program ]</button>`);
     }
     if (!QVS || QVS.net !== net() || QVS.prog !== prog) { shell('sealed', 'SCANNING', '<p class="xs mut" style="text-align:center;margin-top:16px">reading your vault…</p>'); setDoor('spin'); }
     let st;
@@ -2204,7 +2291,7 @@ Object.assign(SCREENS, {
         <p class="xs mut" style="text-align:center;margin:10px 0 0">${p.state === 'foreign' ? '! the saved address is not a vault. ' : ''}coins in the vault sit behind hash-based keys. quantum computers can't reverse them. big withdrawals wait ${delayTxt(QV.DAY)} so a thief can't rush them out.</p>
         <div class="grow"></div>
         <button type="button" class="btn hot" data-go="qvNew">[ CREATE VAULT ]</button>
-        <button type="button" class="lnk xs mut" data-go="qvRecover" style="margin:10px auto 0;display:block">[ recover a vault ]</button>`);
+        <div style="display:flex;justify-content:space-between;margin-top:10px"><button type="button" class="lnk xs" data-go="qvHow">[ how it works ]</button><button type="button" class="lnk xs mut" data-go="qvRecover">[ recover a vault ]</button></div>`);
     }
     if (!st.mine) {
       return shell('alert', 'LOCKED OUT', `
@@ -2279,16 +2366,23 @@ Object.assign(SCREENS, {
       return render(`<div class="scr">
         ${top('qvault', 'NEW VAULT · ' + N().label, 0)}
         <div style="margin-top:4px">${door('empty', 'NEW VAULT', 200)}</div>
-        <label class="f">INSTANT PER DAY <span class="mut" style="float:right">${isMain() ? 'per asset · usd' : 'per asset · test units'}</span></label>
+        ${o.custom ? '' : `<div class="qsum">
+          <div><span class="mut">instant</span><b>${o.instant ? (isMain() ? usd(o.instant) : o.instant) + ' / day' : 'none'}</b></div>
+          <div><span class="mut">bigger amounts wait</span><b>${o.delay / 3600}h · cancel anytime</b></div>
+          <div><span class="mut">recovery code</span><b class="${o.recovery ? 'red' : ''}">${o.recovery ? 'on' : 'off'}</b></div>
+        </div>
+        <button type="button" class="lnk xs" data-act="custom" style="margin:8px auto 0;display:block">[ customize ]</button>`}
+        ${o.custom ? `<label class="f">INSTANT PER DAY <span class="mut" style="float:right">${isMain() ? 'per asset · usd' : 'per asset · test units'}</span></label>
         <div class="seg">${opts.map((v) => `<button type="button" data-act="instant" data-v="${v}" class="${o.instant === v ? 'on' : ''}">${v === 0 ? 'none' : isMain() ? '$' + (v >= 1000 ? v / 1000 + 'k' : v) : v}</button>`).join('')}</div>
         <label class="f">BIGGER AMOUNTS WAIT</label>
         <div class="seg">${[QV.DAY, 3 * QV.DAY, 7 * QV.DAY].map((v) => `<button type="button" data-act="delay" data-v="${v}" class="${o.delay === v ? 'on' : ''}">${v / 3600}h</button>`).join('')}</div>
-        <button type="button" class="li btnrow" data-act="rec" style="margin-top:10px"><span style="flex:1">recovery code <span class="xs mut">12 words, kept off this device</span></span><span class="${o.recovery ? 'red' : 'mut'}">[${o.recovery ? 'x' : ' '}]</span></button>
+        <button type="button" class="li btnrow" data-act="rec" style="margin-top:10px"><span style="flex:1">recovery code <span class="xs mut">12 words, kept off this device</span></span><span class="${o.recovery ? 'red' : 'mut'}">[${o.recovery ? 'x' : ' '}]</span></button>` : ''}
         <p class="xs mut" style="margin:8px 0 0">${o.instant ? `up to ${isMain() ? usd(o.instant) : o.instant + ' SOL / ' + o.instant + ' USDC'} a day leaves at once` : 'everything waits'}; the rest waits ${o.delay / 3600}h and can be cancelled. these can't be changed later.</p>
         ${err()}
         <div class="grow"></div>
         <button type="button" class="btn hot" data-act="next">[ NEXT ]</button>
       </div>`, {
+        custom() { o.custom = true; go('qvNew'); },
         instant(b) { o.instant = +b.dataset.v; go('qvNew'); },
         delay(b) { o.delay = +b.dataset.v; go('qvNew'); },
         rec() { o.recovery = !o.recovery; go('qvNew'); },
@@ -2543,6 +2637,24 @@ Object.assign(SCREENS, {
     });
   },
 
+  qvHow() {
+    const steps = [
+      ['DEPOSIT', 'move coins in. they sit behind a hash-based key: the kind quantum computers can\'t crack.'],
+      ['WITHDRAW', 'every withdrawal uses up one key and turns on the next. a used key is worthless to anyone.'],
+      ['TIME LOCK', `small amounts leave at once. big ones wait (${delayTxt(QV.DAY)} by default) and you can cancel while they wait. a thief can't empty it fast.`],
+      ['RECOVERY', 'an optional 12-word code, kept on paper. it cancels anyone\'s withdrawals and moves the vault back to you.'],
+    ];
+    render(`<div class="scr">
+      ${top(screen === 'qvHow' && arg === 'cfg' ? 'qvcfg' : 'qvault', 'THE VAULT', 0)}
+      <div style="margin-top:2px">${hole('lens', 86)}</div>
+      <p class="xs" style="text-align:center;margin:0 0 6px">a safe inside your wallet, for coins you're keeping.</p>
+      <div class="how">${steps.map(([h, d], i) => `<div class="how-i" style="--d:${i}"><b>${i + 1}</b><span><em>${h}</em>${d}</span></div>`).join('')}</div>
+      <p class="xs mut" style="margin:8px 0 0">solana coins and tokens only. your normal balance stays for spending.</p>
+      <div class="grow"></div>
+      <button type="button" class="btn" data-go="qvault" style="margin-top:10px">[ GOT IT ]</button>
+    </div>`);
+  },
+
   qvcfg() {
     const cur = settings.vaultProgram[net()] || '';
     render(`<form class="scr" data-form="qvcfg" autocomplete="off">
@@ -2590,7 +2702,27 @@ Object.assign(SCREENS, {
   },
 });
 let QVN = null; // the vault being made
-const recvTabs = (c) => `<div class="tabs" style="margin-top:10px;justify-content:center">${['sol', 'eth', 'btc', 'vault'].map((k) => `<button type="button" data-go="receive" data-arg="${k}" class="${c === k ? 'on' : ''}">${k === 'eth' ? 'EVM' : k === 'vault' ? 'VAULT' : FEE_SYM[k]}</button>`).join('')}</div>`;
+// ---------- chain picker: one card per chain, a light slides to the one you pick ----------
+const CHAIN_ICON = {
+  sol: '<path d="M5 5.5h11l-2 2.2H3zM3 9h11l2 2.2H5zM5 12.6h11l-2 2.2H3z"/>',
+  btc: '<circle cx="10" cy="10" r="7.5"/><path d="M8 6.2v7.6M8 6.2h3a1.8 1.8 0 0 1 0 3.6H8h3.5a1.9 1.9 0 0 1 0 3.8H8M9.2 5v1.2M9.2 13.8V15M11 5v1.2M11 13.8V15"/>',
+  evm: '<path d="M10 2.5 15 10l-5 3-5-3z"/><path d="M5 11.4 10 17.5l5-6.1-5 3z"/>',
+  vault: '<circle cx="10" cy="10" r="3"/><ellipse cx="10" cy="10" rx="8" ry="3.3" transform="rotate(-18 10 10)"/>',
+};
+const chainKind = (c) => (isEvm(c) ? 'evm' : c);
+const ci = (k) => `<svg class="ci" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">${CHAIN_ICON[chainKind(k)] || CHAIN_ICON.evm}</svg>`;
+const BAR_WAS = {};
+// items: [[key, NAME, sub line]]; each card carries data-act="chain" data-c=key (or data-go=go with data-arg=key)
+function chainBar(id, items, on, goTo) {
+  const i = Math.max(0, items.findIndex(([k]) => k === on)), from = BAR_WAS[id] ?? i;
+  BAR_WAS[id] = i;
+  return `<div class="cbar ${items.length > 4 ? 'scroll' : ''}" role="tablist" style="--n:${items.length};--i:${i};--from:${from}">${items.length > 4 ? '' : '<span class="cbar-lit" aria-hidden="true"></span>'}${items.map(([k, name, sub], j) => `<button type="button" role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" ${goTo ? `data-go="${goTo}" data-arg="${k}"` : `data-act="chain" data-c="${k}"`} style="--d:${j}">${ci(k)}<b>${name}</b>${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
+}
+const EVM_NAMES = () => EVM.map((c) => N()[c].name.replace(/ (sepolia|testnet)$/, ''));
+const groupOf = (a) => (isEvm(a.chain) ? 'evm' : a.chain);
+const GROUPS = [['sol', 'SOLANA', 'sol + tokens'], ['btc', 'BITCOIN', 'btc'], ['evm', 'EVM', `0x · ${EVM.length} chains`]];
+const recvTabs = (c) => chainBar('recv', [['sol', 'SOLANA', 'sol + tokens'], ['btc', 'BITCOIN', 'btc only'], ['eth', 'EVM', `0x · ${EVM.length} chains`], ['vault', 'VAULT', 'quantum-safe']], c, 'receive');
+const recvTabsOld = (c) => `<div class="tabs" style="margin-top:10px;justify-content:center">${['sol', 'eth', 'btc', 'vault'].map((k) => `<button type="button" data-go="receive" data-arg="${k}" class="${c === k ? 'on' : ''}">${k === 'eth' ? 'EVM' : k === 'vault' ? 'VAULT' : FEE_SYM[k]}</button>`).join('')}</div>`;
 const sealTxt = () => { const v = settings.autoSeal?.[net()]; return v ? (isMain() ? '$' + v : v + ' SOL') : ''; };
 // SOL above the keep-outside amount, in lamports, or 0n
 function sealExcess() {
@@ -2604,6 +2736,9 @@ function sealExcess() {
 // ---------- events ----------
 document.addEventListener('click', (ev) => {
   touch();
+  const m = ev.target.closest('[data-more]');
+  if (m) { const open = m.dataset.more === '1' && !document.body.classList.contains('more'); document.body.classList.toggle('more', open); $('.nav [data-more]')?.setAttribute('aria-expanded', open); return; }
+  document.body.classList.remove('more');
   const g = ev.target.closest('[data-go]');
   if (g && !g.disabled) { ev.preventDefault(); return go(g.dataset.go, g.dataset.arg); }
   const a = ev.target.closest('[data-act]');
@@ -2615,6 +2750,7 @@ document.addEventListener('click', (ev) => {
   }
   acts[a.dataset.act]?.(a);
 });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && document.body.classList.contains('more')) { document.body.classList.remove('more'); ev.stopPropagation(); } });
 document.addEventListener('submit', (ev) => { ev.preventDefault(); touch(); acts.submit?.(); });
 document.addEventListener('pointerdown', (ev) => { const b = ev.target.closest('[data-hold]'); if (b) { ev.preventDefault(); holdStart(b, ev.timeStamp); } });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => document.addEventListener(t, (ev) => { const b = ev.target.closest?.('[data-hold]'); if (b) holdStop(b, ev.timeStamp); }, true));
@@ -2630,6 +2766,7 @@ document.addEventListener('keyup', (ev) => { const b = ev.target.closest?.('[dat
   // v0.2 kept one set of testnet nodes
   if (!settings.rpc || settings.rpc.sol) settings.rpc = { test: { ...DEFAULT_RPC('test'), ...(settings.rpc?.sol ? { sol: settings.rpc.sol, eth: settings.rpc.eth } : {}) }, main: DEFAULT_RPC('main') };
   for (const n of ['test', 'main']) settings.rpc[n] = { ...DEFAULT_RPC(n), ...settings.rpc[n] };
+  if (settings.rpc.main.sol === 'https://api.mainnet-beta.solana.com') { settings.rpc.main.sol = DEFAULT_RPC('main').sol; await local.set('settings', settings); } // that node refuses extensions
   if (meta && meta.v !== 2) meta = { ...freshMeta(), test: { ethIndex: meta.ethIndex || 0, book: meta.book || [], log: meta.log || [] } };
   if (!vault && REQ) return noWallet();
   if (FULL) document.body.classList.add('full');

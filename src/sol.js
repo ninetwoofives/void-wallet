@@ -164,7 +164,7 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
   let id = 0;
   const call = async (method, params = []) => {
     const r = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
-    if (!r.ok) throw new Error(`rpc ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(`rpc ${r.status}`), { status: r.status });
     const j = await r.json();
     if (j.error) throw new Error(j.error.message || 'rpc error');
     return j.result;
@@ -191,16 +191,33 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
       const v = r.map((x) => x.prioritizationFee).filter((x) => x > 0).sort((a, b) => a - b);
       return BigInt(Math.min(v.length ? v[Math.floor(v.length * 0.6)] : 0, 2_000_000)); // micro-lamports per CU, capped
     },
-    tokens: async (owner) => {
-      const out = [];
-      for (const programId of [PROGRAM.token, PROGRAM.token2022]) {
-        const r = await call('getTokenAccountsByOwner', [owner, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
-        for (const a of r.value) {
-          const info = a.account.data.parsed.info;
-          out.push({ mint: info.mint, program: programId, decimals: info.tokenAmount.decimals, balance: BigInt(info.tokenAmount.amount), account: a.pubkey, frozen: info.state === 'frozen' });
+    // every token account the owner has. Free public nodes refuse this indexed call, so when `mints`
+    // ([{ mint, decimals }]) is given, it falls back to reading the owner's token accounts for those mints directly.
+    tokens: async (owner, mints = []) => {
+      try {
+        const out = [];
+        for (const programId of [PROGRAM.token, PROGRAM.token2022]) {
+          const r = await call('getTokenAccountsByOwner', [owner, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+          for (const a of r.value) {
+            const info = a.account.data.parsed.info;
+            out.push({ mint: info.mint, program: programId, decimals: info.tokenAmount.decimals, balance: BigInt(info.tokenAmount.amount), account: a.pubkey, frozen: info.state === 'frozen' });
+          }
         }
+        return out;
+      } catch (e) {
+        if (!mints.length) throw e;
+        const want = [...new Map(mints.map((m) => [m.mint, m])).values()].flatMap((m) => [PROGRAM.token, PROGRAM.token2022].map((program) => ({ ...m, program, account: ataOf(owner, m.mint, program) })));
+        const got = (await Promise.all(Array.from({ length: Math.ceil(want.length / 100) }, (_, i) => want.slice(i * 100, i * 100 + 100))
+          .map((part) => call('getMultipleAccounts', [part.map((w) => w.account), { encoding: 'base64', commitment: 'confirmed' }]).then((r) => r.value)))).flat();
+        return want.flatMap((w, i) => {
+          const a = got[i];
+          if (!a || a.owner !== w.program) return [];
+          const d = base64.decode(a.data[0]);
+          if (d.length < 165 || base58.encode(d.subarray(0, 32)) !== w.mint || base58.encode(d.subarray(32, 64)) !== owner) return [];
+          const balance = new DataView(d.buffer, d.byteOffset + 64, 8).getBigUint64(0, true);
+          return [{ mint: w.mint, program: w.program, decimals: w.decimals, balance, account: w.account, frozen: d[108] === 2 }];
+        });
       }
-      return out;
     },
   };
 }

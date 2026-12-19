@@ -45,15 +45,21 @@ need extra accounts the wallet doesn't look up yet.
 
 ## Deploy (devnet first)
 
-Needs the Solana CLI and a devnet keypair with ~1 SOL (`solana airdrop 1 --url devnet`).
+One command, on your own computer (Mac or Linux; on Windows, inside WSL):
 
 ```bash
-solana program deploy dist/void_vault.so --url devnet
+bash program/deploy.sh devnet
 ```
 
-It prints a program address: paste it in Void under SET → vault program.
-`dist/void_vault.so` is what `cargo build-sbf` produced (sha256 in
-`dist/SHA256SUMS`). To build it yourself: `cargo build-sbf`, then deploy
+It checks `dist/void_vault.so` against `dist/SHA256SUMS`, installs the Solana tools if
+they're missing, makes a deploy key in `~/.config/solana/void-deployer.json`, waits until
+you fund it (devnet: paste its address on https://faucet.solana.com), deploys, and prints
+the program address. Put that address in `src/net.js` (`sol.vault`) so every Void user
+gets it, or paste it under SET → vault program for just your own wallet.
+
+The deploy key is the program's upgrade authority: back it up.
+
+To build the program yourself instead: `cargo build-sbf`, then deploy
 `target/deploy/void_vault.so`.
 
 ## Before mainnet

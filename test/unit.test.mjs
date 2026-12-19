@@ -89,3 +89,22 @@ test('units', () => {
   assert.equal(C.parseUnits('1.0000000001', 9), null); assert.equal(C.parseUnits('abc', 9), null); assert.equal(C.parseUnits('', 9), null);
   assert.equal(C.formatUnits(1500000000n, 9), '1.5'); assert.equal(C.formatUnits(10n ** 18n, 18), '1'); assert.equal(C.formatUnits(1n, 18), '0');
 });
+
+test('token list falls back to direct reads when the node refuses to list token accounts', async () => {
+  const S = await import('../src/sol.js');
+  const { base58, base64 } = await import('@scure/base');
+  const owner = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const ata = S.ataOf(owner, mint);
+  const d = new Uint8Array(165); d.set(base58.decode(mint), 0); d.set(base58.decode(owner), 32);
+  new DataView(d.buffer).setBigUint64(64, 1234567n, true); d[108] = 1;
+  const fetchFn = async (_u, o) => {
+    const { method, params } = JSON.parse(o.body);
+    if (method === 'getTokenAccountsByOwner') return { ok: false, status: 403, json: async () => ({}) };
+    const value = params[0].map((a) => (a === ata ? { lamports: 2039280, owner: S.PROGRAM.token, data: [base64.encode(d), 'base64'] } : null));
+    return { ok: true, json: async () => ({ result: { value } }) };
+  };
+  const r = S.solRpc('https://x', fetchFn);
+  const toks = await r.tokens(owner, [{ mint, decimals: 6 }]);
+  assert.deepEqual(toks.map((t) => [t.mint, t.balance, t.account, t.decimals, t.frozen]), [[mint, 1234567n, ata, 6, false]]);
+  await assert.rejects(r.tokens(owner), (e) => e.status === 403);
+});
