@@ -9,10 +9,12 @@ const reply = (body) => ({ ok: true, status: 200, text: async () => JSON.stringi
 const RECV = '0x000000000000000000000000000000000000bEEF';
 const kyberRoute = (extraFee, amountIn = '1000') => ({ code: 0, data: { routerAddress: SW.KYBER_ROUTER, routeSummary: { amountIn, amountOut: '995', amountInUsd: '1', amountOutUsd: '0.99', route: [], extraFee } } });
 
-test('fee defaults: 0.5% and switched off until addresses are set', () => {
+test('fee: 0.5%, paid to valid addresses', async () => {
+  const { base58 } = await import('@scure/base');
+  const E = await import('../src/eth.js');
   assert.equal(FEE.bps, 50);
-  assert.equal(typeof FEE.sol, 'string');
-  assert.equal(typeof FEE.evm, 'string');
+  assert.equal(base58.decode(FEE.sol).length, 32);
+  assert.equal(E.checksum(FEE.evm), FEE.evm); // written with its checksum, so a typo can't slip in
 });
 
 test('kyberswap: asks for 50 bps on the input, paid to the receiver', async () => {

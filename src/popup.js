@@ -10,6 +10,7 @@ import * as CL from './chainlink.js';
 import * as NFT from './nft.js';
 import * as SW from './swap.js';
 import { FEE, feePct } from './fee.js';
+import { COIN_PNG } from './coins.js';
 import { logoSvg } from './logo.js';
 import * as QV from './vault.js';
 import { vaultDoor, playDoor, playStack, spinDial, startVaultHole, balSize } from './vaulthole.js';
@@ -19,7 +20,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { startHoles, pulseHole } from './blackhole.js';
 
-const VERSION = '0.11.1';
+const VERSION = '0.11.2';
 const MODES = ['idle', 'calm', 'alert', 'forge', 'swallow', 'jet', 'collapse', 'bloom', 'ripple', 'glitch', 'scan', 'lens', 'hawking', 'tidal', 'nova', 'eclipse', 'orbit', 'pulsar', 'quake', 'dormant'];
 const MEANS = ['home, nothing happening', 'every key hidden', 'a key is exposed', 'forging keys', 'sending / moving funds', 'receiving', 'locking', 'unlocking', 'confirmed', 'wrong password', 'checking addresses', 'thinking', 'own node on', 'holding to sign', 'sent', 'loading', 'assets in orbit', 'showing address', 'check this first', 'locked, asleep'];
 const DEFAULT_RPC = (net) => ({ sol: NETS[net].sol.rpc, btc: NETS[net].btc.api, ...Object.fromEntries(EVM.map((c) => [c, NETS[net][c].rpc])) });
@@ -507,7 +508,7 @@ const SCREENS = {
     const rows = B.assets.map((a) => {
       const [t, red] = tag(a);
       const amt = hideBal ? '•••' : a.balance == null ? (B.err?.[a.chain] ? '—' : '…') : fmtA(a, a.balance);
-      return `<button type="button" class="li btnrow" data-go="send" data-arg="${esc(a.id)}" style="min-height:42px"><span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v ${red ? 'red' : ''}">${esc(t)}</span><span style="font-size:13px">${amt}</span></button>`;
+      return `<button type="button" class="li btnrow" data-go="send" data-arg="${esc(a.id)}" style="min-height:42px">${coin(a)}<span class="k" style="font-size:13px">${esc(a.sym)}</span><span class="v ${red ? 'red' : ''}">${esc(t)}</span><span style="font-size:13px">${amt}</span></button>`;
     }).join('') + (() => {
       const hidden = EVM.filter((c) => c !== 'eth' && !B.assets.some((a) => a.chain === c));
       return hidden.length ? `<button type="button" class="li btnrow evmmore" data-go="receive" data-arg="eth"><span class="k">${ci('evm')}+${hidden.length}</span><span class="v mut">${hidden.map((c) => N()[c].name.replace(/ (sepolia|testnet|chain)$/, '')).join(' · ')}</span><span class="mut xs">same 0x &gt;</span></button>` : '';
@@ -804,6 +805,7 @@ const SCREENS = {
         ${item('pq', 'quantum identity')}
         ${item('rpc', 'own node')}
         <div class="li"><span style="flex:1">animations</span><span class="seg" style="width:110px">${[[1, 'on'], [0, 'off']].map(([m, l]) => `<button type="button" data-act="anim" data-m="${m}" class="${(settings.anim !== false) === !!m ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+        <div class="li"><span style="flex:1">coin pictures from the web</span><span class="seg" style="width:110px">${[[1, 'on'], [0, 'off']].map(([m, l]) => `<button type="button" data-act="coinpics" data-m="${m}" class="${(settings.coinPics !== false) === !!m ? 'on' : ''}">${l}</button>`).join('')}</span></div>
         ${item('lab', 'void lab · 20 animations')}
         ${item('why', 'why void?', 'data-arg="settings"')}
         <div class="li"><span style="flex:1">auto-lock</span><span class="seg" style="width:150px">${[5, 15, 60].map((m) => `<button type="button" data-act="lockMin" data-m="${m}" class="${settings.lockMin === m ? 'on' : ''}">${m}m</button>`).join('')}</span></div>
@@ -811,6 +813,7 @@ const SCREENS = {
       </div>
       <p class="xs mut" style="margin:12px 0 0">v${VERSION} · no account, no tracking</p>
     </div>${nav('settings')}`, {
+      async coinpics(b) { settings.coinPics = b.dataset.m === '1'; await local.set('settings', settings); lastScreen = null; go('settings'); },
       async anim(b) { settings.anim = b.dataset.m === '1'; await local.set('settings', settings); setMotion(); lastScreen = null; go('settings'); },
       async lockMin(b) { settings.lockMin = +b.dataset.m; await local.set('settings', settings); lastTouch = 0; await touch(); go('settings'); },
       async limit(b) {
@@ -1072,20 +1075,51 @@ async function discoverMints() {
     const had = new Set([...(M().mints || []).map((x) => x.mint), ...Object.keys(KNOWN_SPL[n])]);
     const fresh = r.mints.filter((x) => !had.has(x.mint));
     const info = n === 'main' && fresh.length ? await SW.jupTokens().byMints(fresh.map((x) => x.mint)).catch(() => []) : [];
-    rememberMints(fresh.map((x) => { const j = info.find((y) => y.mint === x.mint); return { ...x, sym: j?.sym, verified: j?.verified }; }));
+    rememberMints(fresh.map((x) => { const j = info.find((y) => y.mint === x.mint); return { ...x, sym: j?.sym, verified: j?.verified, icon: j?.icon }; }));
     M().mintsScan = r.newest; await saveMeta();
     if (fresh.length) { B.at = null; refresh(true); }
   } catch { /* try again on the next refresh */ } finally { finding = false; }
 }
 // tokens this wallet bought, swapped into or held (NVDAx, a memecoin…): free nodes can't list token accounts, so
 // these are looked up directly from now on, shown by name, and priced through Jupiter
+// A coin's round picture. Built-in coins (known by their price id, never by a name a token
+// can copy) use pictures shipped inside the wallet; other tokens use the picture from
+// Jupiter's list, loaded from its own host, unless SET → coin pictures is off. A letter
+// sits underneath for when there is no picture or it fails to load.
+const CG_PNG = { solana: 'sol', ethereum: 'eth', bitcoin: 'btc', 'usd-coin': 'usdc', tether: 'usdt', dai: 'dai', 'jupiter-exchange-solana': 'jup', bonk: 'bonk', binancecoin: 'bnb', hyperliquid: 'hype' };
+function coinSrc(x) {
+  const k = x.mint && (KNOWN_SPL[net()][x.mint] || KNOWN_SPL.main[x.mint]); // jupiter's lists are mainnet whatever the network
+  const cg = k ? k.cg : x.cg;
+  if (cg && CG_PNG[cg] && (k || !String(x.id || '').startsWith('spl:'))) return COIN_PNG[CG_PNG[cg]];
+  if (settings.coinPics === false) return '';
+  const icon = x.icon || (x.mint && (M().mints || []).find((y) => y.mint === x.mint)?.icon);
+  return /^https:\/\//.test(icon || '') ? icon : '';
+}
+const coin = (x, px = 22) => {
+  const src = coinSrc(x), l = String(x.sym || '?').replace(/[^a-z0-9]/gi, '').slice(0, 1).toUpperCase() || '?';
+  return `<span class="coin" style="width:${px}px;height:${px}px;font-size:${Math.round(px * 0.45)}px" aria-hidden="true"><i>${esc(l)}</i>${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
+};
+// a picture that won't load just disappears, leaving the letter
+document.addEventListener('error', (e) => { if (e.target?.parentElement?.classList?.contains('coin')) e.target.remove(); }, true);
+// tokens remembered before pictures existed (or whose picture Jupiter added later): ask once per session
+let iconsAsked = false;
+async function fillIcons() {
+  const need = (M().mints || []).filter((x) => !x.icon);
+  if (iconsAsked || net() !== 'main' || !need.length || settings.coinPics === false) return;
+  iconsAsked = true;
+  const info = await SW.jupTokens().byMints(need.slice(0, 50).map((x) => x.mint)).catch(() => []);
+  rememberMints(info.map((j) => ({ mint: j.mint, decimals: j.decimals, sym: j.sym, verified: j.verified, icon: j.icon })));
+  if (info.some((j) => j.icon) && screen === 'home') { lastScreen = screen; go('home'); }
+}
 function rememberMints(list) {
   const m = (M().mints ||= []); let changed = false;
   for (const x of list) {
     if (!x?.mint || KNOWN_SPL[net()][x.mint] || !(x.decimals >= 0)) continue;
     const o = m.find((y) => y.mint === x.mint);
-    if (!o) { m.push({ mint: x.mint, decimals: x.decimals, sym: (x.sym || '').slice(0, 16), verified: !!x.verified }); changed = true; }
-    else if (x.sym && !o.sym) { o.sym = x.sym.slice(0, 16); changed = true; }
+    const icon = /^https:\/\//.test(x.icon || '') ? x.icon.slice(0, 400) : '';
+    if (!o) { m.push({ mint: x.mint, decimals: x.decimals, sym: (x.sym || '').slice(0, 16), verified: !!x.verified, icon }); changed = true; continue; }
+    if (x.sym && !o.sym) { o.sym = x.sym.slice(0, 16); changed = true; }
+    if (icon && !o.icon) { o.icon = icon; changed = true; }
   }
   if (m.length > 200) { m.splice(0, m.length - 200); changed = true; }
   if (changed) saveMeta();
@@ -1119,6 +1153,7 @@ async function refresh(force) {
   });
   rememberMints(splAssets.filter((a) => a.balance > 0n)); // seen once through a full node: found again through a free one
   if (val('spl')?.partial) discoverMints(); // a free node: look through recent transactions for tokens we don't know yet
+  fillIcons();
   const ercAssets = EVM.flatMap((c) => val(c + ':erc') || []).filter((t) => t.balance != null && (t.balance > 0n || t.custom)).map((t) => ({ id: tokId(t), chain: t.chain, kind: 'erc20', sym: t.sym, decimals: t.decimals, balance: t.balance, contract: E.checksum(t.addr), cg: t.cg }));
   // ETH always shows; Base, BNB and HYPE show once they hold something
   const evmNatives = EVM.map((c) => ({ id: c, chain: c, kind: 'native', ...NATIVE[c], balance: val(c) ?? old(c) })).filter((a) => a.chain === 'eth' || a.balance > 0n);
@@ -1743,7 +1778,7 @@ async function drawChart(mint) {
 }
 const pxTxt = (p) => (p == null ? '—' : p >= 1 ? '$' + p.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 }) : p <= 0 ? '$0' : '$' + p.toFixed(Math.min(14, 3 - Math.floor(Math.log10(p)))));
 const pctTxt = (v) => (v == null ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 1) + '%');
-const mktRows = (list) => (list.length ? list.map((x, i) => `<button type="button" class="li btnrow" data-act="open" data-i="${i}" style="min-height:38px"><span class="k" style="font-size:12.5px;width:auto;min-width:62px">${esc(x.sym.slice(0, 10))}</span><span class="v xs ${x.verified ? 'mut' : 'red'}" style="flex:1">${x.verified ? '' : '! '}${esc(x.name.slice(0, 16))}</span><span style="font-size:12px">${pxTxt(x.price)}</span><span class="xs ${x.ch.h24 != null && x.ch.h24 < 0 ? 'red' : ''}" style="width:54px;text-align:right">${pctTxt(x.ch.h24)}</span></button>`).join('')
+const mktRows = (list) => (list.length ? list.map((x, i) => `<button type="button" class="li btnrow" data-act="open" data-i="${i}" style="min-height:38px">${coin(x, 20)}<span class="k" style="font-size:12.5px;width:auto;min-width:62px">${esc(x.sym.slice(0, 10))}</span><span class="v xs ${x.verified ? 'mut' : 'red'}" style="flex:1">${x.verified ? '' : '! '}${esc(x.name.slice(0, 16))}</span><span style="font-size:12px">${pxTxt(x.price)}</span><span class="xs ${x.ch.h24 != null && x.ch.h24 < 0 ? 'red' : ''}" style="width:54px;text-align:right">${pctTxt(x.ch.h24)}</span></button>`).join('')
   : '<p class="xs mut" style="text-align:center;margin:24px 0">nothing found.</p>');
 
 // ---------- swaps ----------
@@ -1976,10 +2011,10 @@ Object.assign(SCREENS, {
     const held = B.assets.find((x) => x.mint === t.mint || (t.mint === SW.WSOL && x.id === 'sol'));
     const cells = [['5m', t.ch.m5], ['1h', t.ch.h1], ['6h', t.ch.h6], ['24h', t.ch.h24]];
     const big = (v) => (v == null ? '—' : v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'b' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'm' : v >= 1e3 ? '$' + (v / 1e3).toFixed(1) + 'k' : '$' + v.toFixed(0));
-    const extra = { mint: t.mint, sym: t.sym, decimals: t.decimals, verified: t.verified, price: t.price };
+    const extra = { mint: t.mint, sym: t.sym, decimals: t.decimals, verified: t.verified, price: t.price, icon: t.icon };
     render(`<div class="scr">
       ${top('market', esc(t.sym.toUpperCase()), 0)}
-      <div style="text-align:center;margin-top:10px"><div class="xs mut">${esc(t.name)}${t.verified ? '' : ' · <span class="red">unverified</span>'}</div>
+      <div style="text-align:center;margin-top:10px">${coin(t, 44)}<div class="xs mut" style="margin-top:6px">${esc(t.name)}${t.verified ? '' : ' · <span class="red">unverified</span>'}</div>
       <div style="font-size:26px;font-weight:500;margin-top:4px">${pxTxt(t.price)}</div></div>
       <div class="chartbox">
         <div class="crow"><div class="seg ctf">${Object.keys(CH.TF).map((k) => `<button type="button" data-act="tf" data-tf="${k}" class="${chartPref().tf === k ? 'on' : ''}">${k}</button>`).join('')}</div>
@@ -2030,7 +2065,7 @@ Object.assign(SCREENS, {
         setHole('swallow'); setErr('');
         try {
           const id = await doSwap(p);
-          if (p.chain === 'sol' && p.to.mint && p.to.mint !== SW.WSOL) rememberMints([{ mint: p.to.mint, decimals: p.to.decimals, sym: p.to.sym, verified: !p.to.unknown }]);
+          if (p.chain === 'sol' && p.to.mint && p.to.mint !== SW.WSOL) rememberMints([{ mint: p.to.mint, decimals: p.to.decimals, sym: p.to.sym, verified: !p.to.unknown, icon: p.to.icon }]);
           addLog({ kind: 'swap', chain: p.chain, amount: `${fmtA(p.from, p.amount)} ${p.from.sym} →`, sym: p.to.sym, id });
           B.at = null; go('sent', { chain: p.chain, id });
         } catch (e) { setHole('glitch'); setErr(e.message.slice(0, 140)); }

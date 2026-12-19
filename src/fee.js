@@ -9,7 +9,7 @@
 // An empty address turns the fee off on that side.
 export const FEE = {
   bps: 50, // 0.5%
-  sol: '', // Solana wallet that collects fees (its token accounts receive them)
-  evm: '', // 0x address that collects fees on every EVM chain
+  sol: '7XS3JXjYbxARyxnjAZShjkuMqfwoFyenLqeH7X8w4To8', // Solana wallet that collects fees (its token accounts receive them)
+  evm: '0x9BfF076F90F2f98Ecf33De312941Aca23664d8cE', // 0x address that collects fees on every EVM chain
 };
 export const feePct = (bps = FEE.bps) => `${bps / 100}%`;

@@ -74,7 +74,7 @@ export function kyber(fetchFn = (...a) => fetch(...a), chain = 'ethereum') {
 
 // ---------- market data: Jupiter's token list (Solana mainnet) ----------
 // Prices, 24h change and safety facts for any Solana token. No key, no
-// account. Token icons are not loaded: they come from a third-party host.
+// account. A token's picture is only its address here: the wallet decides whether to load it.
 const TOK_BASE = 'https://lite-api.jup.ag/tokens/v2';
 export function slimToken(t) {
   const a = t.audit || {};
@@ -84,6 +84,7 @@ export function slimToken(t) {
     vol24: (t.stats24h?.buyVolume || 0) + (t.stats24h?.sellVolume || 0), mcap: t.mcap ?? null, liq: t.liquidity ?? null, holders: t.holderCount ?? null,
     verified: !!t.isVerified, organic: t.organicScoreLabel || '', mintOff: a.mintAuthorityDisabled, freezeOff: a.freezeAuthorityDisabled, top: a.topHoldersPercentage ?? null,
     created: t.createdAt || t.firstPool?.createdAt || null,
+    icon: /^https:\/\/[^\s"'<>]+$/.test(t.icon || '') ? t.icon : '',
   };
 }
 export function jupTokens(fetchFn = (...a) => fetch(...a)) {

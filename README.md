@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.11.1)
+# Void Wallet (v0.11.2)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -91,6 +91,9 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - The Ethereum mock checks signer, nonce and balances.
   - The Bitcoin mock verifies every input signature.
 
+### Coin pictures
+Every coin shows a round picture. The main coins' pictures (SOL, ETH, BTC, BNB, HYPE, USDC, USDT, DAI, JUP, BONK) are built into the wallet, from Trust Wallet's MIT-licensed asset list, and are matched by the coin itself, never by a name a fake token could copy. Other tokens use the picture from Jupiter's token list, loaded from Jupiter's image host; SET → coin pictures from the web turns that off and shows a letter instead.
+
 ### Tokens you bought elsewhere
 The free mainnet node won't list every token a wallet holds. So Void looks at your last 25 transactions for tokens that arrived (a swap in Void, or a buy in another app like Axiom), remembers them, names them from Jupiter's verified list and prices them from Jupiter. Tokens you swap into inside Void are remembered straight away. With your own node (SET → node), every token shows without this.
 
@@ -101,7 +104,8 @@ The fee is shown on the swap review before you sign, and it's paid inside the sw
 - **EVM chains (KyberSwap):** taken from the token you pay with and sent to the fee address.
 
 The wallet checks that each swap carries exactly this fee to exactly these addresses, or none, and refuses anything else.
-The fee addresses live in `src/fee.js`; leave one empty to turn the fee off on that side.
+The fee addresses live in `src/fee.js` (set: Solana `7XS3JXjYbxARyxnjAZShjkuMqfwoFyenLqeH7X8w4To8`, every EVM chain `0x9BfF076F90F2f98Ecf33De312941Aca23664d8cE`); leave one empty to turn the fee off on that side.
+On Solana, Jupiter only pays the fee into a token account the fee wallet already has for the coin you receive (it refuses one for the coin you pay with). So the fee wallet should hold accounts for the coins people swap into most: wrapped SOL and USDC first.
 Network fees (gas) and the swap pools' own fees are separate and go to the blockchain and the pools, not to Void Wallet.
 
 ## License
