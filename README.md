@@ -86,6 +86,7 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - the compiled vault program (`program/dist/void_vault.so`) in LiteSVM: create, instant SOL and token payouts, daily allowance reset, 24h requests, execute, cancel, recovery takeover, and forged, replayed, early and redirected actions refused
 - `npm run zip`: builds `dist/` and `void-wallet.zip`
 - `node preview/build.mjs`: builds `preview/dist/`, a web page that runs the real popup against pretend networks in the page (`preview/shim.js`; nothing leaves the page, the vault program is emulated without checking its one-time signatures)
+- `node ad/render.mjs`: renders the 30-second ad (`ad/index.html`: the ray-traced black hole, the quantum state and the synthesized score) to `ad/void-wallet-ad.mp4`, 1920×1080 at 30 fps. `--stills 3.5,12,23` writes single frames to check instead
 - `npm run e2e`: the full flow in Chromium on testnet and mainnet, including swaps, NFTs and a test website, against these nodes:
   - Solana sends go to LiteSVM and really execute.
   - The Ethereum mock checks signer, nonce and balances.
