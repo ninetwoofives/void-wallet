@@ -42,6 +42,8 @@ const svm = { test: new LiteSVM().withDefaultPrograms(), main: new LiteSVM().wit
 const VAULT_PROG = base58.encode(new Uint8Array(32).fill(88));
 svm.test.addProgramFromFile(VAULT_PROG, new URL('../program/dist/void_vault.so', import.meta.url).pathname);
 const mints = { test: [USDC.test], main: [USDC.main] };
+// the free mainnet node: may refuse to list token accounts, and holds a recent buy of a token the wallet has never seen
+const freeNode = { refuseList: false, recent: [] };
 function packMint(decimals) { const d = new Uint8Array(82); new DataView(d.buffer).setBigUint64(36, 10n ** 15n, true); d[44] = decimals; d[45] = 1; return d; }
 function packTok(mint, owner, amount) { const d = new Uint8Array(165), v = new DataView(d.buffer); d.set(base58.decode(mint), 0); d.set(base58.decode(owner), 32); v.setBigUint64(64, amount, true); d[108] = 1; return d; }
 const tokAmount = (net, addr) => { const a = svm[net].getAccount(addr); return a.exists ? new DataView(a.data.buffer, a.data.byteOffset).getBigUint64(64, true) : null; };
@@ -65,9 +67,11 @@ function solHandler(net) {
       case 'getLatestBlockhash': return { context: { slot: 1 }, value: { blockhash: vm.latestBlockhash(), lastValidBlockHeight: 1000 } };
       case 'getAccountInfo': { const a = vm.getAccount(params[0]); return { context: { slot: 1 }, value: a.exists ? { owner: a.programAddress, lamports: Number(a.lamports), data: ['', 'base64'], executable: !!a.executable } : null }; }
       case 'getMinimumBalanceForRentExemption': return Number(vm.minimumBalanceForRentExemption(BigInt(params[0])));
-      case 'getSignaturesForAddress': return [];
+      case 'getSignaturesForAddress': return net === 'main' ? freeNode.recent.map((r) => ({ signature: r.sig, err: null })) : [];
+      case 'getTransaction': { const r = freeNode.recent.find((x) => x.sig === params[0]); return r ? { meta: { err: null, postTokenBalances: [{ owner: r.owner, mint: r.mint, uiTokenAmount: { decimals: r.decimals } }] } } : null; }
       case 'getRecentPrioritizationFees': return [{ slot: 1, prioritizationFee: 0 }, { slot: 2, prioritizationFee: 1000 }, { slot: 3, prioritizationFee: 2000 }];
       case 'getTokenAccountsByOwner': {
+        if (net === 'main' && freeNode.refuseList) throw new Error('Indexed requests require a personal token');
         const owner = params[0], prog = params[1].programId;
         return { context: { slot: 1 }, value: mints[net].map((m) => [m, S.ataOf(owner, m, prog)]).filter(([, ata]) => vm.getAccount(ata).exists)
           .map(([m, ata]) => ({ pubkey: ata, account: { data: { parsed: { info: { mint: m, owner, state: 'initialized', tokenAmount: { amount: String(tokAmount(net, ata)), decimals: vm.getAccount(m).data[44] } } } } } })) };
@@ -272,7 +276,10 @@ const pool = C.randomBytes(32), POOL = S.solAddress(pool);
 }
 // market: a real token-search response saved from lite-api.jup.ag, served for search and top lists
 const JUP_TOKENS = readFileSync(new URL('./fixtures/jup-search-bonk.json', import.meta.url), 'utf8');
-await ctx.route('https://lite-api.jup.ag/tokens/v2/**', (r) => r.fulfill({ contentType: 'application/json', body: JUP_TOKENS }));
+const NVDA = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+await ctx.route('https://lite-api.jup.ag/tokens/v2/**', (r) => r.request().url().includes(NVDA)
+  ? r.fulfill({ json: [{ id: NVDA, name: 'NVIDIA xStock', symbol: 'NVDAx', decimals: 8, isVerified: true, tokenProgram: S.PROGRAM.token }] })
+  : r.fulfill({ contentType: 'application/json', body: JUP_TOKENS }));
 let chartCalls = 0; // the TRADE chart: one pool against USDC, then 80 hourly candles
 await ctx.route('https://api.geckoterminal.com/**', (r) => {
   chartCalls++;
@@ -604,6 +611,18 @@ for (const want of ['jupiter program only', '≈ 10 USDC', '$10.00 out · under 
 await hold('[data-hold="swap"]'); await page.waitForSelector('text=SENT', { timeout: 15000 });
 if (tokAmount('main', S.ataOf(me.sol, USDC.main)) !== 10_000_000n) fail('jupiter swap: USDC not received');
 step('swap SOL → USDC via jupiter: checked, simulated, executed (10 USDC arrived)');
+// a token bought somewhere the wallet never saw (another app, or an older version), on a node that refuses token lists
+{
+  const vm = svm.main, ata = S.ataOf(me.sol, NVDA);
+  vm.setAccount({ address: NVDA, data: packMint(8), executable: false, lamports: lamports(10_000_000n), programAddress: S.PROGRAM.token, space: 82n });
+  const d = new Uint8Array(165); d.set(base58.decode(NVDA), 0); d.set(base58.decode(me.sol), 32); new DataView(d.buffer).setBigUint64(64, 53_700_000n, true); d[108] = 1;
+  vm.setAccount({ address: ata, data: d, executable: false, lamports: lamports(2_039_280n), programAddress: S.PROGRAM.token, space: 165n });
+  freeNode.refuseList = true; freeNode.recent = [{ sig: 'nvdaBuy', owner: me.sol, mint: NVDA, decimals: 8 }];
+  await toHome(); await page.waitForSelector('text=NVDAx', { timeout: 20000 }); await shot('home-found-token');
+  if (!(await page.locator('text=0.537').count())) fail('found token shows the wrong amount');
+  step('free node refuses token lists: NVDAx bought elsewhere found from recent transactions, named by jupiter, 0.537 shown');
+  freeNode.refuseList = false;
+}
 await toHome();
 await click('nav [data-go="market"]'); await click('[data-act="swap"]'); await click('.cbar [data-c="eth"]'); await page.waitForSelector('text=kyberswap');
 await page.fill('#amt', '0.01'); await click('text=[ GET QUOTE ]'); await waitOr('text=SWAP · REVIEW'); await shot('swap-review-eth');

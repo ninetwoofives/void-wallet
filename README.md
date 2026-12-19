@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="160" alt="Void Wallet logo"></p>
 
-# Void Wallet (v0.11.0)
+# Void Wallet (v0.11.1)
 
 > [!WARNING]
 > **Unaudited. Use only what you can afford to lose.** No outside security review has been done yet.
@@ -90,6 +90,9 @@ The wallet checks the genesis hash or chain id before it uses that node.
   - Solana sends go to LiteSVM and really execute.
   - The Ethereum mock checks signer, nonce and balances.
   - The Bitcoin mock verifies every input signature.
+
+### Tokens you bought elsewhere
+The free mainnet node won't list every token a wallet holds. So Void looks at your last 25 transactions for tokens that arrived (a swap in Void, or a buy in another app like Axiom), remembers them, names them from Jupiter's verified list and prices them from Jupiter. Tokens you swap into inside Void are remembered straight away. With your own node (SET → node), every token shows without this.
 
 ## Fees
 Void Wallet charges one fee: **0.5% on swaps**. Sends, receives, burns, the vault and website signing are free.

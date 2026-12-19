@@ -91,6 +91,7 @@ export function jupTokens(fetchFn = (...a) => fetch(...a)) {
   return {
     search: (q) => get('/search?query=' + encodeURIComponent(q.trim().slice(0, 64))),
     top: (kind = 'toporganicscore', limit = 25) => get(`/${kind}/24h?limit=${limit}`),
+    byMints: (mints) => (mints.length ? get('/search?query=' + mints.slice(0, 50).join(',')) : Promise.resolve([])),
   };
 }
 /** Plain-words safety notes for a token: [ok, text]. */
