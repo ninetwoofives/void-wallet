@@ -116,8 +116,9 @@ export function parseTx(bytes) {
     let nl; [nl, p] = readShortvec(msg, p);
     for (let i = 0; i < nl; i++) {
       const table = base58.encode(msg.slice(p, p + 32)); p += 32;
-      let w; [w, p] = readShortvec(msg, p); p += w; let r; [r, p] = readShortvec(msg, p); p += r;
-      lookups.push({ table, writable: w, readonly: r });
+      let w; [w, p] = readShortvec(msg, p); const wIdx = Array.from(msg.slice(p, p + w)); p += w;
+      let r; [r, p] = readShortvec(msg, p); const rIdx = Array.from(msg.slice(p, p + r)); p += r;
+      lookups.push({ table, writable: w, readonly: r, wIdx, rIdx });
     }
   }
   if (p !== msg.length) throw new Error('transaction has trailing bytes');
@@ -160,6 +161,24 @@ export function inspectTx(t, me) {
 }
 export const tokenAmountOf = (data) => (data && data.length >= 72 ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
 
+export const MULTI_MAX = 10;
+// The addresses a lookup table holds: a 56-byte header, then 32 bytes each.
+export function lookupAddresses(data) {
+  if (!data || data.length < 56 || (data.length - 56) % 32) return null;
+  const out = []; for (let p = 56; p < data.length; p += 32) out.push(base58.encode(data.slice(p, p + 32)));
+  return out;
+}
+// Every account a parsed transaction touches, lookup-table ones included (tables = address → its data).
+// null when a table is missing or too short: then nobody can say which accounts it pulls in.
+export function txAccounts(t, tables) {
+  const all = [...t.keys];
+  for (const l of t.lookups) {
+    const list = lookupAddresses(tables.get(l.table));
+    if (!list) return null;
+    for (const i of [...l.wIdx, ...l.rIdx]) { if (list[i] == null) return null; all.push(list[i]); }
+  }
+  return all;
+}
 export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
   let id = 0;
   const call = async (method, params = []) => {
@@ -168,6 +187,17 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
     const j = await r.json();
     if (j.error) throw new Error(j.error.message || 'rpc error');
     return j.result;
+  };
+  // getMultipleAccounts in groups of 10: free nodes (PublicNode) refuse more than 10 accounts per request.
+  // A few groups at a time, so a long list doesn't trip the node's rate limit either.
+  const many = async (addrs) => {
+    const parts = []; for (let i = 0; i < addrs.length; i += MULTI_MAX) parts.push(addrs.slice(i, i + MULTI_MAX));
+    const out = [];
+    for (let i = 0; i < parts.length; i += 4) {
+      const got = await Promise.all(parts.slice(i, i + 4).map((p) => call('getMultipleAccounts', [p, { encoding: 'base64', commitment: 'confirmed' }]).then((r) => r.value)));
+      out.push(...got.flat());
+    }
+    return out;
   };
   return {
     call,
@@ -179,7 +209,7 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
     airdrop: (addr, lamports) => call('requestAirdrop', [addr, Number(lamports)]),
     genesis: () => call('getGenesisHash'),
     // lamports + raw data for several accounts (null when missing)
-    multi: async (addrs) => (await call('getMultipleAccounts', [addrs, { encoding: 'base64', commitment: 'confirmed' }])).value.map((a) => (a ? { lamports: BigInt(a.lamports), data: base64.decode(a.data[0]), owner: a.owner } : null)),
+    multi: async (addrs) => (await many(addrs)).map((a) => (a ? { lamports: BigInt(a.lamports), data: base64.decode(a.data[0]), owner: a.owner } : null)),
     // simulates a website's transaction and returns the listed accounts as they would be afterwards
     simulateWith: async (tx, addrs) => {
       const v = (await call('simulateTransaction', [base64.encode(tx), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed', accounts: { encoding: 'base64', addresses: addrs } }])).value;
@@ -210,8 +240,7 @@ export function solRpc(url, fetchFn = (...a) => fetch(...a)) {
       }
       async function byAccount() {
         const want = [...new Map(mints.map((m) => [m.mint, m])).values()].flatMap((m) => [PROGRAM.token, PROGRAM.token2022].map((program) => ({ ...m, program, account: ataOf(owner, m.mint, program) })));
-        const got = (await Promise.all(Array.from({ length: Math.ceil(want.length / 100) }, (_, i) => want.slice(i * 100, i * 100 + 100))
-          .map((part) => call('getMultipleAccounts', [part.map((w) => w.account), { encoding: 'base64', commitment: 'confirmed' }]).then((r) => r.value)))).flat();
+        const got = await many(want.map((w) => w.account));
         return want.flatMap((w, i) => {
           const a = got[i];
           if (!a || a.owner !== w.program) return [];

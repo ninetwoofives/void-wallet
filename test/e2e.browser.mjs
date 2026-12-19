@@ -81,6 +81,9 @@ function solHandler(net) {
         // like a real node with sigVerify:false: unsigned slots get filler, signatures are not checked
         const raw = Uint8Array.from(base64.decode(params[0]));
         const pt = S.parseTx(raw);
+        // like every real node: no more watched accounts than the transaction has
+        const nAcc = pt.keys.length + pt.lookups.reduce((s, l) => s + l.writable + l.readonly, 0), asked = params[1]?.accounts?.addresses?.length || 0;
+        if (asked > nAcc) throw new Error(`Too many accounts provided; max ${nAcc}`);
         for (let i = 0; i < pt.nSig; i++) { const o = pt.sigOff + 64 * i; if (raw.slice(o, o + 64).every((x) => x === 0)) raw.fill(7, o, o + 64); }
         vm.withSigverify(false);
         let r; try { r = vm.simulateTransaction(getTransactionDecoder().decode(raw)); } finally { vm.withSigverify(true); }
@@ -97,7 +100,8 @@ function solHandler(net) {
         }
         return { context: { slot: 1 }, value: { err: failed ? String(r.err()) : null, logs: meta.logs(), unitsConsumed: Number(meta.computeUnitsConsumed()), accounts } };
       }
-      case 'getMultipleAccounts': return { context: { slot: 1 }, value: params[0].map((a) => { const x = vm.getAccount(a); return x.exists ? { lamports: Number(x.lamports), owner: x.programAddress, data: [base64.encode(x.data), 'base64'], executable: false } : null; }) };
+      case 'getMultipleAccounts': if (net === 'main' && params[0].length > 10) throw new Error('A maximum of 10 accounts is allowed'); // PublicNode's free limit
+        return { context: { slot: 1 }, value: params[0].map((a) => { const x = vm.getAccount(a); return x.exists ? { lamports: Number(x.lamports), owner: x.programAddress, data: [base64.encode(x.data), 'base64'], executable: false } : null; }) };
       case 'sendTransaction': {
         const raw = base64.decode(params[0]);
         const r = vm.sendTransaction(getTransactionDecoder().decode(raw));
